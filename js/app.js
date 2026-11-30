@@ -7149,7 +7149,8 @@ cv.addEventListener('dblclick', ev => {
   if (L.grp && (L.type === 'text' || L.type === 'cta')) {
     // grupo solto (sem frame em volta) escolhido inteiro: o clique duplo no texto já edita, em vez de só descer até ele e pedir outro clique duplo
     // (reclamação do usuário: texto sobre uma forma, no grupo girado, "dois cliques e não consigo editar"). Com frames dentro de frames continua por níveis.
-    const solo = wholeGroup() === L.grp && !gpar(L.grp) && !L.locked;
+    // Frame com layout automático NÃO entra aqui: o 1º clique duplo só escolhe o texto (como um texto comum, dá para arrastar), o 2º edita (pedido do usuário)
+    const solo = wholeGroup() === L.grp && !gpar(L.grp) && !L.locked && !chainFlow(L.grp);
     drillSelect(L);
     if (solo) { const pk = pickedLayers(); if (pk.length === 1 && pk[0] === L) editText(L); }
     return;
