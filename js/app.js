@@ -4174,10 +4174,13 @@ function warpReach(L, b) {
   const K = warpK(L); if (K.f != null) return Math.max(b.w, b.h) * .4 * Math.abs(warpV(L, 'f')) + 20;
   return warpV(L, 'a') * (L.warp === 'melt' ? 1.5 : 1.3) + 20;
 }
-let WGL = null;
+let WGL = null, WGL_FAIL = 0;
+// a placa de vídeo pode recusar o contexto por um tempo (muitas abas, contexto perdido): tenta de novo depois de 2 s em vez de desligar a distorção até recarregar
 function warpGL() {
+  if (WGL && WGL.gl.isContextLost()) WGL = null;
+  if (WGL === false && performance.now() - WGL_FAIL > 2000) WGL = null;
   if (WGL !== null) return WGL;
-  WGL = false;
+  WGL = false; WGL_FAIL = performance.now();
   const cv = document.createElement('canvas'), gl = cv.getContext('webgl2', { alpha:true, premultipliedAlpha:true, antialias:false });
   if (!gl) return false;
   const VS = `#version 300 es
@@ -4262,6 +4265,7 @@ function warpApply(c, L, t, M, b) {
   gl.uniform1f(g.u.k, k); gl.uniform1f(g.u.a, warpV(L, 'a')); gl.uniform1f(g.u.s, warpV(L, 's')); gl.uniform1f(g.u.f, f); gl.uniform1f(g.u.t, ph);
   gl.uniform1i(g.u.kind, WARP_IDS.indexOf(L.warp)); gl.uniform1i(g.u.dir, L.warpD === 'v' ? 1 : 0); gl.uniform1i(g.u.seed, (L.warpSeed | 0) * 31 + 3);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  if (gl.isContextLost()) { WGL = null; needs = true; return; } // perdeu no meio: fica sem distorção neste quadro, em vez de apagar a camada
   const x = c.getContext('2d');
   x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.filter = 'none'; x.globalCompositeOperation = 'copy'; x.drawImage(g.cv, 0, 0); x.restore();
 }
@@ -6641,7 +6645,8 @@ function selUnion() {
 // (imagem com máscara e forma: só largura ou só altura; texto: largura de quebra nas laterais; linha: comprimento e espessura; o resto escala).
 // Alt ao arrastar escala a partir do centro. [hx, hy] = para que lado a alça puxa.
 // rotação: forma (L.rot) e grupo inteiro (S.groups[gid].rot, `gRad`), em graus, em torno do centro. A caixa da seleção e as alças giram junto
-const rotOf = L => L && (L.type === 'shape' || L.type === 'text') && L.rot ? L.rot * Math.PI / 180 : 0;
+const ROT_TYPES = new Set(['shape', 'text', 'image', 'logo', 'cta']); // tipos que giram (L.rot): forma, texto, imagem/vídeo, logo e botão
+const rotOf = L => L && ROT_TYPES.has(L.type) && L.rot ? L.rot * Math.PI / 180 : 0;
 const boxC = b => ({ x:b.x + b.w / 2, y:b.y + b.h / 2 });
 const rotPt = (p, c, a) => { const co = Math.cos(a), si = Math.sin(a), x = p.x - c.x, y = p.y - c.y; return { x:c.x + x * co - y * si, y:c.y + x * si + y * co }; };
 const ROT_ARC = 'M5 12a7 7 0 0 1 12-4.9M19 12a7 7 0 0 1-12 4.9';
@@ -6666,7 +6671,7 @@ function rotTarget() {
   if (playing || RT.pen || RT.vec) return null;
   const L = selL(), ub = L && selUnion();
   if (ub) { const gid = ub.gid || ub.rg; return gid && freePicked().length === pickedLayers().length ? { gid, b:ub, p:0, a:0 } : null; } // grupo com item bloqueado não gira
-  return L && (L.type === 'shape' || L.type === 'text') && !L.locked && pickedLayers().length === 1 ? { L, b:L._bounds, p:selPad(L), a:rotOf(L) } : null;
+  return L && ROT_TYPES.has(L.type) && !L.locked && pickedLayers().length === 1 ? { L, b:L._bounds, p:selPad(L), a:rotOf(L) } : null;
 }
 // Shift/Ctrl/Cmd apertados agora (handleAt só recebe o ponto)
 const MODK = { sh:false };
@@ -10584,7 +10589,7 @@ function alignBar() {
   // grupo inteiro: só alinhar (a posição é a dos itens); o resto ganha os campos de posição e, foto/forma, "Manter dentro da margem"
   const L = selL(), pos = L && !wholeGroup() ? posFields(L) : [];
   // rotação junto da posição (Figma): forma, texto e o grupo inteiro
-  { const wg0 = wholeGroup(); if (wg0) pos.push(rotF(gview(wg0))); else if (L && (L.type === 'shape' || L.type === 'text') && !L.capt && ls.every(l => l.type === L.type)) pos.splice(2, 0, rotF(L)); }
+  { const wg0 = wholeGroup(); if (wg0) pos.push(rotF(gview(wg0))); else if (L && ROT_TYPES.has(L.type) && !L.capt && ls.every(l => l.type === L.type)) pos.splice(2, 0, rotF(L)); }
   const keep = pos.length && ls.every(l => l.type === L.type) && (L.type === 'image' || L.type === 'shape' || (tpFree(L) && !tpLink(L)))
     ? [checkF(L, 'keepIn', 'Manter dentro da margem'), h('p', { class:'hint', text:`Precisa da margem ligada. Se ${L.type === 'image' ? 'a imagem' : L.type === 'text' ? 'o texto' : 'a forma'} não couber, ${L.type === 'text' ? 'ele encolhe' : 'ela encolhe'}.` })] : [];
   // frame (grupo com layout) inteiro: todo frame nasce dentro da margem; desmarcar solta (a regra é do frame de cima, frameKeep)
@@ -11006,9 +11011,10 @@ function flowScale(ls) {
   if (fmtOwn()) return () => {};
   const gs = new Set(); for (const l of ls) for (let g = l.grp, n = 0; g && n < 20; g = gpar(g), n++) gs.add(g);
   const st = [...gs].filter(g => chainFlow(g) && flowWhole(g, ls)).map(g => { const F = flowOf(g), m = gmeta(g);
-    return { F, gap:F && (F.gap ?? 24), w:F && F.w, h:F && F.h, m, z:m && m.fsz, ms:S.layers.filter(o => o.grp === g && o.fsz).map(o => [o, o.fsz]) }; });
+    // o espaço interno também escala: fixo, a caixa encolhia menos que o mouse e o texto era afinado até a caixa alcançar (encolhia rápido demais)
+    return { F, gap:F && (F.gap ?? 24), w:F && F.w, h:F && F.h, pd:F ? ['pt', 'pr', 'pb', 'pl'].filter(k => F[k] != null).map(k => [k, +F[k]]) : [], m, z:m && m.fsz, ms:S.layers.filter(o => o.grp === g && o.fsz).map(o => [o, o.fsz]) }; });
   return f => { for (const s of st) {
-    if (s.F) { s.F.gap = +(s.gap * f).toFixed(1); if (s.w != null) s.F.w = Math.round(s.w * f); if (s.h != null) s.F.h = Math.round(s.h * f); }
+    if (s.F) { s.F.gap = +(s.gap * f).toFixed(1); if (s.w != null) s.F.w = Math.round(s.w * f); if (s.h != null) s.F.h = Math.round(s.h * f); for (const [k, v] of s.pd) s.F[k] = +(v * f).toFixed(1); }
     if (s.z) s.m.fsz = [s.z[0] * f, s.z[1] * f];
     for (const [o, z] of s.ms) o.fsz = [z[0] * f, z[1] * f];
   } };
@@ -13800,7 +13806,9 @@ function warpFields(L, peers = peersAny) {
       onclick:() => put(o => { if (o.warp !== k) warpFit(o, k); }) }, [sw, h('span', { text:t })]);
   }));
   const K = warpK(L), num = (key, k) => ({ get:() => warpV(L, k), put:v => { for (const o of peers(L)) o[key] = v; } });
-  return [field('Tipo', grid, null, true),
+  // sem WebGL (aceleração de hardware desligada ou bloqueada no navegador) a distorção não tem onde rodar: avisa em vez de ficar sem efeito calado
+  const noGL = !warpGL() && h('p', { class:'hint', text:'Este navegador está sem aceleração de vídeo (WebGL), então a distorção não aparece. No Chrome: Configurações › Sistema › ligar "Usar aceleração gráfica" e reiniciar o Chrome.' });
+  return [noGL, field('Tipo', grid, null, true),
     ...(K.f != null ? [rangeF(L, 'warpF', 'Força', K.neg ? -1 : 0, 1, .01, v => Math.round((v || 0) * 100) + '%', num('warpF', 'f'))]
       : [rangeF(L, 'warpA', 'Força', 0, 600, 1, v => Math.round(v || 0) + 'px', num('warpA', 'a')),
          L.warp === 'glitch' ? rangeF(L, 'warpS', 'Altura das faixas', 2, 600, 1, v => Math.round(v || 0) + 'px', num('warpS', 's'))
