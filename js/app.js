@@ -2454,6 +2454,16 @@ function brighten(c, cw, ch, b) {
 // de 1 px, e cada linha pula num quadro diferente. Um giro imperceptível (0,17°, ~0,1 px na letra) faz o texto ser
 // desenhado na posição exata. Abaixo de ~1e-3 o Chrome ignora o giro.
 const SUBPX = 3e-3;
+// Letra escura parece mais fina que a clara do mesmo peso (irradiação: o claro "vaza" sobre o escuro, o escuro não).
+// Compensa engrossando a letra escura com um contorno da mesma cor, em em: o preto leva INK_DARK, cinza médio quase nada, claro zero.
+// Só com cor opaca (contorno sobre fill translúcido dobraria a opacidade na borda).
+const INK_DARK = .010;
+function inkBoost(c, size) {
+  const p = parseHex(c); if (!p || p.length > 7) return 0;
+  const n = parseInt(p.slice(1, 7), 16), y = (.2126 * (n >> 16 & 255) + .7152 * (n >> 8 & 255) + .0722 * (n & 255)) / 255;
+  const k = clamp((.6 - y) / .6, 0, 1);
+  return k * k * (3 - 2 * k) * INK_DARK * size;
+}
 // letra desfocada sem filtro: desenha longe, fora da tela, e só a sombra desfocada (px do canvas) cai no lugar
 const OFFX = 40000;
 function blurText(c, ch, x, y, col, px, lw) {
@@ -3250,8 +3260,9 @@ function drawText(ctx, L, t, R) {
     const fk = (L.fake || (L.fb ? .03 : 0)) * size; // engrossar falso: contorno da mesma cor (a fonte só tem um peso)
     const put = (col, x) => {
       c.fillStyle = col;
-      if (bl) { blurText(c, ch, x, 0, col, bl); if (fk > .05) blurText(c, ch, x, 0, col, bl, fk); }
-      else { c.fillText(ch, x, 0); if (fk > .05) { c.save(); c.strokeStyle = col; c.lineWidth = fk; c.lineJoin = 'round'; c.strokeText(ch, x, 0); c.restore(); } }
+      const f = fk + inkBoost(col, size * (g.z || 1)); // fk = engrossar falso; inkBoost = compensa a letra escura que parece mais fina
+      if (bl) { blurText(c, ch, x, 0, col, bl); if (f > .05) blurText(c, ch, x, 0, col, bl, f); }
+      else { c.fillText(ch, x, 0); if (f > .05) { c.save(); c.strokeStyle = col; c.lineWidth = f; c.lineJoin = 'round'; c.strokeText(ch, x, 0); c.restore(); } }
     };
     if (st.split) { c.save(); c.globalAlpha *= .7; put('#FF3D6E', -st.split); put('#3DD6FF', st.split); c.restore(); }
     const col = brightCol(st.col || g.c || L.color, st.bright), gl = (st.glow || 0) + glowIdle; // st.col: palavra em destaque (legenda)
@@ -4014,6 +4025,8 @@ function drawBlockBody(ctx, L, G, info, R) {
     const ls = ctaLs(L); if (ls) ctx.letterSpacing = ls + 'px'; // o espaço depois da última letra empurraria o texto para a esquerda: meio espaço de volta
     ctx.translate(ls / 2, L.size * .35); ctx.rotate(SUBPX / 3); // o botão é largo: giro menor, também acima do limite (ver SUBPX)
     ctx.fillText(ctaText(L), 0, 0);
+    const ib = inkBoost(L.color, L.size); // texto escuro do botão: mesma compensação do texto
+    if (ib > .05) { ctx.save(); ctx.strokeStyle = L.color; ctx.lineWidth = ib; ctx.lineJoin = 'round'; ctx.strokeText(ctaText(L), 0, 0); ctx.restore(); }
     if (ls) ctx.letterSpacing = '0px';
     if (L.underline) { const w = ctaMeasure(L).w; ctx.fillRect(-ls / 2 - w / 2, UL_Y * L.size, w, UL_H * L.size); } // sublinhado do texto do botão
   }
@@ -5596,13 +5609,21 @@ function drawGroup(tc, gid, gp, els, t, R, cam, one, G, depth = 0) {
 
 /* ------------ movimento dentro da imagem (ao longo da barra inteira): muda zoom/ix/iy só enquanto desenha ------------ */
 const MOVES = { none:'Parada', in:'Aproximar', out:'Afastar', left:'Para a esquerda', right:'Para a direita', up:'Para cima', down:'Para baixo', scroll:'Rolar a tela' };
+// ajustes do movimento (ausente = como era: uma passada pela barra, curva suave, quanto vem da intensidade "na tela")
+const MV_SPD = [.25, 4];
+const mvSpeed = L => clamp(L.moveSpeed ?? 1, MV_SPD[0], MV_SPD[1]);
+const mvAmt = L => L.moveInt ?? (.14 + .12 * intOf(L, 'idle'));
+const mvEase = L => L.moveEase || 'smooth';
+const mvLoop = L => L.moveLoop || 'once';
 function imageMotion(L, t) {
   if (stillNow(L)) return null;
   const G = geomNow(L); if (!G || !G.img) return null;
   const iw = G.img.naturalWidth, ih = G.img.naturalHeight; if (!iw || !ih) return null;
   // parte do enquadramento do formato aberto; o resultado vai em L._pan (lido por panOf) só enquanto desenha
   const pn = panOf(L), back = { _pan:L._pan }, z0 = pn.zoom, end = L.end ?? S.duration;
-  const u = clamp((t - L.start) / Math.max(.1, end - L.start)), e = sinIO(u), A = .14 + .12 * intOf(L, 'idle');
+  const raw = (t - L.start) / Math.max(.1, end - L.start) * mvSpeed(L);
+  const lp = mvLoop(L) === 'pingpong' ? 1 - Math.abs(1 - (((raw % 2) + 2) % 2)) : raw; // vai e volta: triângulo 0→1→0
+  const u = clamp(lp), e = mvEase(L) === 'linear' ? u : sinIO(u), A = mvAmt(L);
   // folga para andar sem mostrar a borda da imagem (em frações da máscara)
   const room = z => { const k = Math.max(G.w / iw, G.h / ih) * z; return { x:Math.max(0, (iw * k / G.w - 1) / 2), y:Math.max(0, (ih * k / G.h - 1) / 2) }; };
   const m = L.move; let { ix, iy } = pn, z = z0;
@@ -5610,7 +5631,7 @@ function imageMotion(L, t) {
   else if (m === 'out') z = z0 * (1 + A * (1 - e));
   else if (m === 'left' || m === 'right') { z = z0 * (1 + A * .7); ix = (m === 'left' ? 1 : -1) * room(z).x * .92 * (1 - 2 * e); }
   else if (m === 'up' || m === 'down') { z = z0 * (1 + A * .7); iy = (m === 'up' ? 1 : -1) * room(z).y * .92 * (1 - 2 * e); }
-  else if (m === 'scroll') iy = room(z0).y * (1 - 2 * sinIO(clamp((u - .12) / .76)));
+  else if (m === 'scroll') iy = room(z0).y * (1 - 2 * (mvEase(L) === 'linear' ? clamp((u - .12) / .76) : sinIO(clamp((u - .12) / .76))));
   L._pan = { ix, iy, zoom:z };
   return back;
 }
@@ -15263,9 +15284,21 @@ function animExtras(L) {
     }
     out.push(sec);
   }
-  if (L.type === 'image') out.push(h('section', { class:'sec' }, [h('h3', { text:'Movimento dentro da imagem' }),
-    chipPick(L, 'move', Object.entries(MOVES), null, () => { pause(); T = clamp(L.start + ((L.end ?? S.duration) - L.start) * .5, 0, S.duration); needs = true; }),
-    h('p', { class:'hint', text:'Anda devagar do começo ao fim da camada, sem mostrar a borda. "Rolar a tela" desce por prints compridos de app ou site.' })]));
+  if (L.type === 'image') {
+    const mvOn = L.move && L.move !== 'none';
+    const mvPut = (k, v) => { for (const o of peersOf(L)) o[k] = v; };
+    const mvSeg = (label, k, cur, opts) => modeF(label, opts, cur, v => { pushUndo(); mvPut(k, v); renderProps(); changed(); });
+    const seekMid = () => { pause(); T = clamp(L.start + ((L.end ?? S.duration) - L.start) * .5, 0, S.duration); needs = true; };
+    out.push(h('section', { class:'sec' }, [h('h3', { text:'Movimento dentro da imagem' }),
+      chipPick(L, 'move', Object.entries(MOVES), null, () => { pause(); T = clamp(L.start + ((L.end ?? S.duration) - L.start) * .5, 0, S.duration); needs = true; }),
+      ...(!mvOn ? [] : [
+        rangeF(L, 'moveSpeed', 'Velocidade', MV_SPD[0], MV_SPD[1], .05, v => (+v).toFixed(2) + '×', { get:() => mvSpeed(L), put:v => mvPut('moveSpeed', v), after:seekMid }),
+        ...(L.move === 'scroll' ? [] : [rangeF(L, 'moveInt', 'Intensidade', 0, 1, .01, v => Math.round(v * 100) + '%', { get:() => mvAmt(L), put:v => mvPut('moveInt', v), after:seekMid })]),
+        mvSeg('Curva', 'moveEase', mvEase(L), [['smooth', 'Suave', 'Começa e termina devagar'], ['linear', 'Constante', 'Mesma velocidade o tempo todo']]),
+        mvSeg('Repetir', 'moveLoop', mvLoop(L), [['once', 'Uma vez', 'Anda e fica parada no fim'], ['pingpong', 'Vai e volta', 'Anda, volta, anda de novo até o fim da camada']]),
+      ]),
+      h('p', { class:'hint', text:'Velocidade 1× = uma passada pela barra inteira; acima disso termina antes (ou repete, em "Vai e volta"). Intensidade = quanto a imagem aproxima ou anda. "Rolar a tela" desce por prints compridos de app ou site.' })]));
+  }
   return out;
 }
 // cor automática da sombra: escura; "Dura" usa o destaque da marca; "Luz" usa a cor do próprio elemento
