@@ -1,6 +1,6 @@
 // Teste no navegador: texto sobre uma forma, no mesmo grupo (solto, girado), escolhido inteiro.
 // Bug relatado: "dois cliques no texto e não consigo editar" — o 1º clique duplo só descia até o texto e era preciso outro.
-// Agora um clique duplo no texto de um grupo sem frame em volta já abre a edição; com frame dentro de frame segue por níveis
+// Agora (pedido do usuário) o 1º clique duplo só escolhe o texto e o 2º edita, como no frame com layout (clique-duplo-texto-em-layout.js).
 // (testes/texto-em-frame-de-um-item.js).
 // Rodar: node testes/clique-duplo-texto-no-grupo.js
 const path = require('path');
@@ -32,7 +32,10 @@ const confere = (nome, real, esperado) => {
     await p.mouse.click(pos.x, pos.y); await p.waitForTimeout(150); // grupo inteiro escolhido
     confere(`giro ${rot}: grupo escolhido inteiro`, await p.evaluate(() => !!wholeGroup()), true);
     await p.mouse.dblclick(pos.x, pos.y); await p.waitForTimeout(300);
-    confere(`giro ${rot}: um clique duplo abre a edição no palco`, await p.evaluate(() => ({ sed:!!SED.el, so:pickedLayers().length === 1 && pickedLayers()[0].id === window.__t })), { sed:true, so:true });
+    const est = () => p.evaluate(() => ({ sed:!!SED.el, so:pickedLayers().length === 1 && pickedLayers()[0].id === window.__t }));
+    confere(`giro ${rot}: 1º clique duplo só escolhe o texto`, await est(), { sed:false, so:true });
+    await p.mouse.dblclick(pos.x, pos.y); await p.waitForTimeout(300);
+    confere(`giro ${rot}: 2º clique duplo edita`, await est(), { sed:true, so:true });
     await p.keyboard.press('Escape'); await p.waitForTimeout(150);
   }
   await b.close();

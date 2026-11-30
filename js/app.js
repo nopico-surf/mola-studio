@@ -3495,6 +3495,20 @@ function adjImg(L, img) {
 const IMGC = new WeakMap(), IMG_KEEP = 4, IMG_MAX = 3e7;
 let IMG_PX = 0;
 const IMG_ALL = new Set(); // { img, k, c } de todas as fotos, para o teto de memória
+// imagem pintada de uma cor só (PNG de um desenho/ícone): mantém o alfa e troca a cor de tudo. Uma cópia por camada, refeita só quando foto ou cor mudam
+const TINTI = new Map(); // id da camada → { key, cv }
+function tintImg(L, img) {
+  if (!L.tint || L.video || !img || img.tagName === 'VIDEO' || img._vid) return img;
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height; if (!iw || !ih) return img;
+  const col = L.tintColor || '#ffffff', key = (L.src || '') + '|' + col + '|' + iw + 'x' + ih + '|' + ADJ_K.map(k => L[k] || 0).join(',') + '|' + (RT.soft ? 's' : 'g');
+  let e = TINTI.get(L.id + (RT.soft ? 's' : ''));
+  if (e && e.key === key) return e.cv;
+  const cv = e ? e.cv : newCv(); cv.width = iw; cv.height = ih;
+  const x = cv.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, iw, ih);
+  x.drawImage(img, 0, 0, iw, ih); x.globalCompositeOperation = 'source-in'; x.fillStyle = col; x.fillRect(0, 0, iw, ih); x.globalCompositeOperation = 'source-over';
+  cv._ver = key; TINTI.set(L.id + (RT.soft ? 's' : ''), { key, cv });
+  return cv;
+}
 function imgFor(ctx, img, dw, dh, fx, fy, exact) {
   if (!img || img.tagName === 'VIDEO' || img._vid) return null; // _vid: quadro do vídeo copiado na exportação (muda a cada quadro, não guarda)
   const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height; if (!iw || !ih) return null;
@@ -3944,7 +3958,7 @@ function drawBlockBody(ctx, L, G, info, R) {
       ctx.save();
       ctx.translate(pn.ix * G.w, pn.iy * G.h);
       if (L.irot) ctx.rotate(L.irot * Math.PI / 180); // girar a imagem dentro da máscara (a máscara fica parada)
-      const im = adjImg(L, G.img), cp = imgFor(ctx, im, dw, dh, L.flipX, L.flipY, R.export); // espelho e tamanho já prontos (imgFor)
+      const im = tintImg(L, adjImg(L, G.img)), cp = imgFor(ctx, im, dw, dh, L.flipX, L.flipY, R.export); // espelho e tamanho já prontos (imgFor)
       if (cp) ctx.drawImage(cp, -dw / 2, -dh / 2, dw, dh);
       else { if (L.flipX || L.flipY) ctx.scale(L.flipX ? -1 : 1, L.flipY ? -1 : 1); ctx.drawImage(im, -dw / 2, -dh / 2, dw, dh); }
       ctx.restore();
@@ -7155,9 +7169,8 @@ cv.addEventListener('dblclick', ev => {
     // grupo solto (sem frame em volta) escolhido inteiro: o clique duplo no texto já edita, em vez de só descer até ele e pedir outro clique duplo
     // (reclamação do usuário: texto sobre uma forma, no grupo girado, "dois cliques e não consigo editar"). Com frames dentro de frames continua por níveis.
     // Frame com layout automático NÃO entra aqui: o 1º clique duplo só escolhe o texto (como um texto comum, dá para arrastar), o 2º edita (pedido do usuário)
-    const solo = wholeGroup() === L.grp && !gpar(L.grp) && !L.locked && !chainFlow(L.grp);
+    // Agora vale também para grupo solto: o 1º clique duplo só escolhe o texto, o 2º edita (pedido do usuário)
     drillSelect(L);
-    if (solo) { const pk = pickedLayers(); if (pk.length === 1 && pk[0] === L) editText(L); }
     return;
   }
   if (L.grp && (wholeGroup() || (!(pk0.length === 1 && pk0[0] === L) && (pk0.length > 1 || gpar(L.grp))))) { drillSelect(L); return; } // frame de um item só escolhido inteiro: entra no item
@@ -15522,6 +15535,9 @@ function mediaFields(L) {
         ...vidSoundAll(vs), ...vidSpeedFields(L, () => {}), splitRow(L)]; })() : []),
     L.video ? uploadF('Trocar vídeo', 'video/*', f => swapVideo(L, f)) : uploadF(L.src ? 'Trocar imagem' : 'Enviar imagem', 'image/*', f => swapImage(L, f)),
     cutoutF(L),
+    ...(L.video || !L.src ? [] : [(() => { if (L.tint && !L.tintColor) L.tintColor = S.brand.colors[1]; return checkF(L, 'tint', 'Pintar de uma cor só'); })(),
+      L.tint ? colorF(L, 'tintColor', 'Cor') : null,
+      L.tint ? h('p', { class:'hint', text:'Troca todas as cores da imagem por esta, mantendo a transparência. Serve para PNG de ícone ou logo de uma cor só.' }) : null]),
     field('Virar', h('div', { class:'segs ico', role:'group', 'aria-label':'Virar' }, [['flipX', 'Espelhar na horizontal'], ['flipY', 'Espelhar na vertical']].map(([k, tip]) =>
       h('button', { type:'button', 'aria-pressed':String(!!L[k]), html:ICONS[k], title:tip, 'aria-label':tip, onclick:() => { pushUndo(); const on = !L[k]; for (const o of peersOf(L)) { if (on) o[k] = true; else delete o[k]; } changed({ layers:true }); renderProps(); } })))),
     field('Moldura', segPick(L, 'device', Object.entries(DEVICES), (v, o) => {

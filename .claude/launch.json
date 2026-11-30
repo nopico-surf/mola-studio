@@ -308,6 +308,28 @@
         "3233"
       ],
       "port": 3233
+    },
+    {
+      "name": "mola-warp",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "serve",
+        ".",
+        "-l",
+        "3247"
+      ],
+      "port": 3247
+    },
+    {
+      "name": "mola-tint",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "serve",
+        ".",
+        "-l",
+        "3251"
+      ],
+      "port": 3251
     }
   ]
 }
