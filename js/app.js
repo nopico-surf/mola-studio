@@ -2990,6 +2990,21 @@ function textFit(L, lay, pl) {
   if (sh) { const G = geomNow(sh); return freeType(sh) || inFlow(sh) || !G ? { ax:pl.x * W(), ay:pl.y * H(), k:1 } : fitInMargin(pl.x * W(), pl.y * H(), G.w * pl.k, G.h * pl.k); }
   return inFlow(L) || freeType(L) ? { ax:pl.x * W(), ay:pl.y * H(), k:1 } : fitInMargin(pl.x * W(), pl.y * H(), lay.blockW * pl.k, lay.blockH * pl.k);
 }
+// Ordinal (º, ª) em fonte que não tem o desenho dele: na Urbanist o "º" é o mesmo "o" (mesma largura e altura), então "1º" saía "1o"
+// (reclamação do usuário: "não funciona, nem colando nem digitando"). Medido no canvas, por fonte: quando o ordinal é igual à letra,
+// o Mola monta ele com a própria letra da fonte, menor (ORD_K) e com o alto na altura da maiúscula, como o º de uma fonte que tem o desenho.
+const ORD = { 'º':'o', 'ª':'a' }, ORD_K = .62, ORDC = new Map();
+function ordFix(f100, ch) { // f100 = a fonte em 100 px; devolve { k, dy (fração do tamanho, negativo = sobe) } ou null (a fonte tem o desenho)
+  const key = f100 + '|' + ch + '|' + (RT.fontRev || 0);
+  if (ORDC.has(key)) return ORDC.get(key);
+  MCTX.font = f100;
+  const a = MCTX.measureText(ch), b = MCTX.measureText(ORD[ch]), cap = MCTX.measureText('H').actualBoundingBoxAscent || 70;
+  const same = Math.abs(a.width - b.width) < .01 && Math.abs((a.actualBoundingBoxAscent || 0) - (b.actualBoundingBoxAscent || 0)) < .01 && Math.abs((a.actualBoundingBoxDescent || 0) - (b.actualBoundingBoxDescent || 0)) < .01;
+  const r = same ? { k:ORD_K, dy:-(cap - ORD_K * (b.actualBoundingBoxAscent || 52)) / 100 } : null;
+  if (ORDC.size > 200) ORDC.clear();
+  ORDC.set(key, r);
+  return r;
+}
 function layoutText(L, txt) {
   const M = marginBox(), size = L.size, ls = (L.ls || 0) * size, wsp = (L.wsp || 0) * size, bg = textBg(L), bpx = bg ? bg.px : 0, tk = tpKind(L); // wsp = espaço a mais entre palavras (em; legenda)
   // texto em curva não quebra sozinho (só no Enter): a linha corre pelo caminho
@@ -2999,7 +3014,12 @@ function layoutText(L, txt) {
   let lay = RT.layout.get(key); if (lay) return lay;
   if (RT.layout.size > 400) RT.layout.clear();
   // i = posição da letra no texto mostrado (o cursor da edição no palco acha a letra por ela); fm = fonte do trecho (vetor)
-  const all = [...txt].map((ch, i) => ({ ch, i, c:sty ? sty[i][2] : null, fm:sty ? sty[i][3] : null, z:sty ? sty[i][4] : 1, u:sty ? sty[i][5] : null, f:sty ? fontStr(L, size * sty[i][4], sty[i][0], sty[i][1], sty[i][3]) : font }));
+  let ordOn = false;
+  const all = [...txt].map((ch, i) => {
+    const z = sty ? sty[i][4] : 1, fOf = px => sty ? fontStr(L, px, sty[i][0], sty[i][1], sty[i][3]) : fontStr(L, px);
+    const o = ORD[ch] ? ordFix(fOf(100), ch) : null; if (o) ordOn = true; // ordinal montado: fonte menor (oz) e mais alto (dy, px)
+    return { ch, i, c:sty ? sty[i][2] : null, fm:sty ? sty[i][3] : null, z, u:sty ? sty[i][5] : null, f:o ? fOf(size * z * o.k) : sty ? fOf(size * z) : font, oz:o ? o.k : 1, dy:o ? o.dy * size * z : 0 };
+  });
   // trechos seguidos com a mesma fonte são medidos juntos: assim o kerning entre as letras vale
   const segs = arr => { const out = []; for (const c of arr) { const s = out[out.length - 1]; if (s && s.f === c.f) s.s += c.ch; else out.push({ f:c.f, s:c.ch }); } return out; };
   let curF = null;
@@ -3035,7 +3055,7 @@ function layoutText(L, txt) {
         const w = meas(s.f, ch), x = segX + meas(s.f, pre) - w + k * ls + nsp * wsp;
         const space = ch === ' '; if (space) nsp++;
         if (space) wi++;
-        glyphs.push({ ch, x, w, k, gi:glyphs.length, f:s.f, c:cs[k].c, fm:cs[k].fm, z:cs[k].z, u:cs[k].u, i:cs[k].i, space, word:wi, ci:space ? -1 : ci++ });
+        glyphs.push({ ch, x, w, k, gi:glyphs.length, f:s.f, c:cs[k].c, fm:cs[k].fm, z:cs[k].z, u:cs[k].u, i:cs[k].i, space, word:wi, ci:space ? -1 : ci++, ...(cs[k].dy ? { oz:cs[k].oz, dy:cs[k].dy } : null) });
         k++;
       });
       segX += meas(s.f, s.s);
@@ -3050,7 +3070,7 @@ function layoutText(L, txt) {
   for (const l of out) l.x0 = L.align === 'left' ? -blockW / 2 : L.align === 'right' ? blockW / 2 - l.width : -l.width / 2;
   // fundo: o bloco cresce o espaço lateral e o que a caixa passa da linha em cima/embaixo (o texto fica onde está, no meio)
   const padV = bg ? Math.max(0, TBG_H * size + bg.py - lineH / 2) : 0;
-  lay = { lines:out, blockW:blockW + 2 * bpx, blockH:blockH + 2 * padV, innerW:blockW, lineH, size, font, mixed:!!sty, nChars:ci, nWords:wi, nLines:out.length };
+  lay = { lines:out, blockW:blockW + 2 * bpx, blockH:blockH + 2 * padV, innerW:blockW, lineH, size, font, mixed:!!sty || ordOn, nChars:ci, nWords:wi, nLines:out.length };
   if (tk) tpBuild(L, lay, out.map(l => l.text).join('')); // texto em curva: letras no caminho e a caixa curva
   RT.layout.set(key, lay);
   return lay;
@@ -3254,7 +3274,7 @@ function drawText(ctx, L, t, R) {
     if (lay.mixed) c.font = g.f;
     let ch = g.ch, gx = line.x0 + g.x + track;
     if (st.scr) { ch = SCR[Math.floor(rand(seed, g.ci + 3) * SCR.length)]; gx = line.x0 + g.x + g.w / 2 - c.measureText(ch).width / 2; }
-    c.translate(gx, line.baseline); c.rotate(SUBPX); // ver SUBPX: sem isso a letra anda em degraus de 1 px na vertical
+    c.translate(gx, line.baseline + (g.dy || 0)); c.rotate(SUBPX); // ver SUBPX; g.dy = ordinal montado (ordFix), mais alto: sem isso a letra anda em degraus de 1 px na vertical
     // sem ctx.filter por letra (brilho e filtro com sombra custam centenas de ms por quadro): desfoque pela sombra, brilho pela cor
     const bl = st.blur > .15 ? st.blur * R.rs : 0;
     const fk = (L.fake || (L.fb ? .03 : 0)) * size; // engrossar falso: contorno da mesma cor (a fonte só tem um peso)
@@ -3273,7 +3293,7 @@ function drawText(ctx, L, t, R) {
       c.restore();
     };
     // sublinhado: o pedaço desta letra, com o mesmo desfoque e contorno da letra (passa 1 px da tela por baixo do próximo: sem isso a borda suavizada de cada pedaço deixava uma emenda clara entre as letras)
-    const ul = ulOn(L, g) ? (() => { const z = size * (g.z || 1), n = ulNext(L, line, g), w = n ? n.x - g.x : g.w, m = c.getTransform(), ov = n ? 1 / (Math.hypot(m.a, m.b) || 1) : 0; return [line.x0 + g.x + track - gx, UL_Y * z, w + (n ? st.track || 0 : 0) + ov, UL_H * z]; })() : null;
+    const ul = ulOn(L, g) ? (() => { const z = size * (g.z || 1), n = ulNext(L, line, g), w = n ? n.x - g.x : g.w, m = c.getTransform(), ov = n ? 1 / (Math.hypot(m.a, m.b) || 1) : 0; return [line.x0 + g.x + track - gx, UL_Y * z - (g.dy || 0), w + (n ? st.track || 0 : 0) + ov, UL_H * z]; })() : null;
     const ulPut = (cl, lw) => {
       if (!ul) return;
       const [ux, uy, uw, uh] = ul;
