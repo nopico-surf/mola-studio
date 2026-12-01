@@ -5623,7 +5623,8 @@ function imageMotion(L, t) {
   const pn = panOf(L), back = { _pan:L._pan }, z0 = pn.zoom, end = L.end ?? S.duration;
   const raw = (t - L.start) / Math.max(.1, end - L.start) * mvSpeed(L);
   const lp = mvLoop(L) === 'pingpong' ? 1 - Math.abs(1 - (((raw % 2) + 2) % 2)) : raw; // vai e volta: triângulo 0→1→0
-  const u = clamp(lp), e = mvEase(L) === 'linear' ? u : sinIO(u), A = mvAmt(L);
+  const cv = x => { const k = mvEase(L); return k === 'linear' ? x : k === 'out' ? 1 - Math.pow(1 - x, 3) : sinIO(x); }; // out = rápido no começo, freia no fim
+  const u = clamp(lp), e = cv(u), A = mvAmt(L);
   // folga para andar sem mostrar a borda da imagem (em frações da máscara)
   const room = z => { const k = Math.max(G.w / iw, G.h / ih) * z; return { x:Math.max(0, (iw * k / G.w - 1) / 2), y:Math.max(0, (ih * k / G.h - 1) / 2) }; };
   const m = L.move; let { ix, iy } = pn, z = z0;
@@ -5631,7 +5632,7 @@ function imageMotion(L, t) {
   else if (m === 'out') z = z0 * (1 + A * (1 - e));
   else if (m === 'left' || m === 'right') { z = z0 * (1 + A * .7); ix = (m === 'left' ? 1 : -1) * room(z).x * .92 * (1 - 2 * e); }
   else if (m === 'up' || m === 'down') { z = z0 * (1 + A * .7); iy = (m === 'up' ? 1 : -1) * room(z).y * .92 * (1 - 2 * e); }
-  else if (m === 'scroll') iy = room(z0).y * (1 - 2 * (mvEase(L) === 'linear' ? clamp((u - .12) / .76) : sinIO(clamp((u - .12) / .76))));
+  else if (m === 'scroll') iy = room(z0).y * (1 - 2 * cv(clamp((u - .12) / .76)));
   L._pan = { ix, iy, zoom:z };
   return back;
 }
@@ -13214,7 +13215,7 @@ function richF(L, label) {
     const rg = getSel() || sel || [toChars().length, toChars().length];
     pushUndo();
     const cs = toChars(), prev = cs[rg[0] - 1] || cs[rg[0]] || {};
-    cs.splice(rg[0], rg[1] - rg[0], ...[...txt].map(ch => ({ ch, w:prev.w ?? null, i:prev.i ?? null, c:prev.c ?? null, f:prev.f ?? null })));
+    cs.splice(rg[0], rg[1] - rg[0], ...[...txt].map(ch => ({ ch, w:prev.w ?? null, i:prev.i ?? null, c:prev.c ?? null, f:prev.f ?? null, z:prev.z ?? null, u:prev.u ?? null }))); // z (tamanho) e u (sublinhado) também: sem eles o texto colado perdia o tamanho do trecho
     fromChars(cs); RT.layout.clear(); paint(); changed();
     const at = rg[0] + [...txt].length; setSel(at, at); sel = [at, at];
   });
@@ -15294,7 +15295,7 @@ function animExtras(L) {
       ...(!mvOn ? [] : [
         rangeF(L, 'moveSpeed', 'Velocidade', MV_SPD[0], MV_SPD[1], .05, v => (+v).toFixed(2) + '×', { get:() => mvSpeed(L), put:v => mvPut('moveSpeed', v), after:seekMid }),
         ...(L.move === 'scroll' ? [] : [rangeF(L, 'moveInt', 'Intensidade', 0, 1, .01, v => Math.round(v * 100) + '%', { get:() => mvAmt(L), put:v => mvPut('moveInt', v), after:seekMid })]),
-        mvSeg('Curva', 'moveEase', mvEase(L), [['smooth', 'Suave', 'Começa e termina devagar'], ['linear', 'Constante', 'Mesma velocidade o tempo todo']]),
+        mvSeg('Curva', 'moveEase', mvEase(L), [['smooth', 'Suave', 'Começa e termina devagar'], ['linear', 'Constante', 'Mesma velocidade o tempo todo'], ['out', 'Rápida', 'Aparece logo no começo e vai freando até o fim']]),
         mvSeg('Repetir', 'moveLoop', mvLoop(L), [['once', 'Uma vez', 'Anda e fica parada no fim'], ['pingpong', 'Vai e volta', 'Anda, volta, anda de novo até o fim da camada']]),
       ]),
       h('p', { class:'hint', text:'Velocidade 1× = uma passada pela barra inteira; acima disso termina antes (ou repete, em "Vai e volta"). Intensidade = quanto a imagem aproxima ou anda. "Rolar a tela" desce por prints compridos de app ou site.' })]));
