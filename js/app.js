@@ -7882,7 +7882,8 @@ function seditRetext(L, txt) {
   const old = textChars(L), nw = [...txt];
   let p = 0; while (p < old.length && p < nw.length && old[p].ch === nw[p]) p++;
   let s = 0; while (s < old.length - p && s < nw.length - p && old[old.length - 1 - s].ch === nw[nw.length - 1 - s]) s++;
-  const ref = old[p - 1] || old[old.length - s] || {};
+  // trocando letras (digitar ou colar sobre a seleção) a nova herda o estilo da 1ª trocada; só inserindo, o da letra antes (ou depois, no começo)
+  const ref = (old.length - s - p > 0 ? old[p] : old[p - 1] || old[old.length - s]) || {};
   setTextChars(L, [...old.slice(0, p), ...nw.slice(p, nw.length - s).map(ch => ({ ...ref, ch })), ...old.slice(old.length - s)]);
 }
 // o campo com o peso, itálico, fonte e tamanho de cada trecho: com o texto corrido numa fonte só, as letras do campo ficavam mais largas
@@ -13214,7 +13215,7 @@ function richF(L, label) {
     if (!txt) return;
     const rg = getSel() || sel || [toChars().length, toChars().length];
     pushUndo();
-    const cs = toChars(), prev = cs[rg[0] - 1] || cs[rg[0]] || {};
+    const cs = toChars(), prev = (rg[1] > rg[0] ? cs[rg[0]] : cs[rg[0] - 1] || cs[rg[0]]) || {};
     cs.splice(rg[0], rg[1] - rg[0], ...[...txt].map(ch => ({ ch, w:prev.w ?? null, i:prev.i ?? null, c:prev.c ?? null, f:prev.f ?? null, z:prev.z ?? null, u:prev.u ?? null }))); // z (tamanho) e u (sublinhado) também: sem eles o texto colado perdia o tamanho do trecho
     fromChars(cs); RT.layout.clear(); paint(); changed();
     const at = rg[0] + [...txt].length; setSel(at, at); sel = [at, at];
