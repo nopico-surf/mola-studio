@@ -4737,11 +4737,14 @@ function fxBlinds(c, L, u) {
     c.fillRect(0, i * sh + sh * q - .5, w, sh * (g - q) + 1);
   }
 }
-function camAt(t) {
+// i = posição na pilha de quem vai ser desenhado: a câmera só mexe no que está abaixo dela (pedido do usuário); sem i = todas.
+// Transição com movimento (zoom, chicote) é do quadro inteiro
+function camAt(t, i = -1) {
   const c = { s:1, dx:0, dy:0, r:0, par:0, blur:0, whip:0, wblur:0 };
   if (S.still || RT.stillPass) return c;
-  for (const L of S.layers) {
-    if (!L.visible || !NOBOX(L)) continue;
+  for (let n = 0; n < S.layers.length; n++) {
+    const L = S.layers[n];
+    if (!L.visible || !NOBOX(L) || (L.type === 'camera' && n <= i)) continue;
     const end = L.end ?? S.duration; if (t < L.start || t > end) continue;
     const P = L.type === 'camera' ? CAMS[L.cam] : FXS[L.fx]; if (!P) continue;
     const u = (t - L.start) / Math.max(.05, end - L.start), I = L.intensity ?? .6;
@@ -4752,6 +4755,8 @@ function camAt(t) {
   }
   return c;
 }
+// câmera de uma camada do desenho (cam = a de todas: sem câmera na timeline não há conta a mais)
+const camFor = (L, t, cam) => cam.s === 1 && !cam.dx && !cam.dy && !cam.r ? cam : camAt(t, S.layers.indexOf(L));
 // paralaxe: o fundo anda pouco, quem está mais na frente anda mais
 const layerDepth = (L, i, n) => L.type === 'bg' ? .3 : .55 + .9 * i / Math.max(1, n - 1);
 function applyCam(c, cam, L, depth) {
@@ -5544,9 +5549,9 @@ function drawItems(c, mem, top, G, els, t, R, cam, one, depth) {
     // frames pintados (fundo/contorno) sem tela à parte: o fundo de cada um, do de fora para o de dentro, antes do primeiro item dele
     if (chain) for (const g of chain) if (gPaintOn(g) && !(G.painted ||= new Set()).has(g)) {
       G.painted.add(g); const gp = gpseudo(g);
-      if (gp && phase(gp, t)) { c.save(); applyCam(c, cam, L, layerDepth(L, els.indexOf(L), els.length)); paintFrame(c, g, gmeta(g) || {}); c.restore(); }
+      if (gp && phase(gp, t)) { c.save(); applyCam(c, camFor(L, t, cam), L, layerDepth(L, els.indexOf(L), els.length)); paintFrame(c, g, gmeta(g) || {}); c.restore(); }
     }
-    drawLayerFx(c, L, t, R, cam, layerDepth(L, els.indexOf(L), els.length), one);
+    drawLayerFx(c, L, t, R, camFor(L, t, cam), layerDepth(L, els.indexOf(L), els.length), one);
   }
 }
 function drawGroup(tc, gid, gp, els, t, R, cam, one, G, depth = 0) {
@@ -5563,7 +5568,7 @@ function drawGroup(tc, gid, gp, els, t, R, cam, one, G, depth = 0) {
   const buf = frameBuf(tc.canvas, 7 + depth, gpad, B0 && groupGeo(tc.canvas, B0, R.rs)), bc = buf.getContext('2d');
   bc.setTransform(1, 0, 0, 1, 0, 0); bc.globalAlpha = 1; bc.filter = 'none'; bc.globalCompositeOperation = 'source-over';
   bc.clearRect(0, 0, buf.width, buf.height); bc.setTransform(R.rs, 0, 0, R.rs, gpad - voX(buf), gpad - voY(buf));
-  if (gPaintOn(gid) && mem.length) { bc.save(); applyCam(bc, cam, mem[0], layerDepth(mem[0], els.indexOf(mem[0]), els.length)); paintFrame(bc, gid, gm); bc.restore(); } // o fundo do frame, por baixo dos itens (anima junto com o grupo)
+  if (gPaintOn(gid) && mem.length) { bc.save(); applyCam(bc, camFor(mem[0], t, cam), mem[0], layerDepth(mem[0], els.indexOf(mem[0]), els.length)); paintFrame(bc, gid, gm); bc.restore(); } // o fundo do frame, por baixo dos itens (anima junto com o grupo)
   drawItems(bc, mem, gid, G, els, t, R, cam, one, depth);
   const B = B0 || groupBox(gid, mem); gL._bounds = B;
   const pu = gpad / R.rs, bx = voX(buf) / R.rs, by = voY(buf) / R.rs; // a margem e o começo do recorte em unidades do quadro
@@ -6488,7 +6493,7 @@ function pivotFix(hold, moved) {
   }
 }
 function camOf(L, skip) {
-  const cam = layerStill(L) ? camAt(-1) : camAt(T), g = gRots(L, skip); // slide-imagem: desenhado sem câmera if (!L || (cam.s === 1 && !cam.dx && !cam.dy && !cam.r && !g.length)) return null;
+  const cam = layerStill(L) ? camAt(-1) : camAt(T, S.layers.indexOf(L)), g = gRots(L, skip); // slide-imagem: desenhado sem câmera if (!L || (cam.s === 1 && !cam.dx && !cam.dy && !cam.r && !g.length)) return null;
   const els = S.layers.filter(l => l.visible && !NOBOX(l)), k = cam.par ? lerp(1, layerDepth(L, els.indexOf(L), els.length), cam.par) : 1;
   return { s:1 + (cam.s - 1) * k, dx:cam.dx * k, dy:cam.dy * k, r:cam.r, g, ga:g.reduce((n, e) => n + e.a, 0) };
 }
@@ -14903,7 +14908,7 @@ function addLayer(L, opts = {}) {
   if (!opts.noUndo) pushUndo(); // noUndo: quem chama já fez (vários de uma vez = um desfazer)
   const vis0 = S.layers.filter(l => l.type !== 'bg' && l.visible && !NOBOX(l) && phase(l, T)); // quem está na tela agora (continua depois de adicionar)
   // frame selecionado: entra nele, no mesmo tempo que ele (solto num ponto do palco continua onde caiu)
-  const fr = opts.x == null ? insertTarget() : null, win = fr && gwin(fr);
+  const fr = opts.x == null && L.type !== 'camera' ? insertTarget() : null, win = fr && gwin(fr);
   let si = fr ? 0 : opts.x != null ? slideOfX(opts.x) : curSlide(), spot = null;
   // palco com zoom e o lugar de sempre fora de vista: entra no meio do que aparece, como no Figma (senão "ia para fora do palco")
   const v = !fr && opts.x == null && stageVis();
@@ -15266,7 +15271,7 @@ function camFxProps(L) {
       const mid = (o.start + (o.end ?? S.duration)) / 2, d = FXS[v].dur;
       o.start = +clamp(mid - d / 2, 0, Math.max(0, S.duration - d)).toFixed(2); o.end = +(o.start + d).toFixed(2);
     }, seek),
-    h('p', { class:'hint', text:cam ? 'Mexe em todas as camadas juntas, do início ao fim da barra na timeline. Na paralaxe, o que está mais na frente anda mais.'
+    h('p', { class:'hint', text:cam ? 'Mexe só no que está abaixo dela nas camadas, do início ao fim da barra na timeline. O que está acima fica parado. Na paralaxe, o que está mais na frente anda mais.'
       : 'No meio da barra a tela fica toda coberta: é ali que o conteúdo troca. A timeline gruda nesse ponto.' })])];
   if (L.intensity == null) L.intensity = .5;
   if (L.speed == null) L.speed = 1;
