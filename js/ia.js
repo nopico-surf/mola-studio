@@ -1,5 +1,5 @@
 /* ============================================================
-   IA: pedir em texto (pedido do usuário: "editar e/ou fazer layout a partir de um prompt", de graça pelo Gemini;
+   IA: pedir em texto (pedido do usuário: "editar e/ou fazer layout a partir de um prompt", de graça;
    e "a IA tem que trabalhar dentro do design system do projeto e poder criar design systems", que aqui são a marca + os componentes).
    Carregado antes do app.js: só declara; monta a seção "IA" no DOMContentLoaded (h, S, mkComp etc. já existem então).
 
@@ -8,20 +8,25 @@
    (pushUndo uma vez e, durante as ações, pushUndo/toast mudos). Nada troca o arquivo inteiro: cada ação mexe num elemento.
    Design system: elemento novo nasce do componente (o padrão do projeto); cor e fonte vão como referência à marca ('@c2', '@f0'),
    e no padrão ficam como referência (seguem a marca). "brand" muda paleta/fontes e repinta quem usava a cor/fonte antiga.
-   Provedor: Gemini (generateContent, chave do Google AI Studio). A chave e o modelo ficam só neste navegador (localStorage 'mola-ia'),
-   nunca no arquivo, no projeto ou no repositório. Teste: window.IA_DEV = { ask(sys, contents) → plano ou texto } no lugar da rede.
+   Quem responde: a função api/ia.js na Vercel (o mesmo projeto do site), que guarda a chave do modelo como segredo
+   (GEMINI_API_KEY) e fala com ele. Quem usa o Mola não vê chave nem o nome do modelo (pedido do usuário: "todo mundo
+   consiga usar, sem saber o que roda de fundo"). Site publicado = '/api/ia' no mesmo endereço; aberto local (localhost ou
+   index.html direto) = IA_SITE + '/api/ia'. window.IA_URL troca o endereço; window.IA_DEV = { ask(sys, contents) → plano ou texto }
+   no lugar da rede (testes).
    ============================================================ */
+const IA_SITE = ''; // endereço do site publicado na Vercel (ex.: 'https://mola.exemplo.com'), para a IA funcionar também aberto local
 const IA = {
-  url: m => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,
-  models: [['gemini-3.6-flash', 'Gemini 3.6 Flash'], ['gemini-3.8-flash', 'Gemini 3.8 Flash'], ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite (mais rápido)'], ['gemini-3.1-flash-lite', 'Gemini 3.1 Flash-Lite']],
   hist: [],   // conversa com o modelo (só nesta aba): [{ role, parts:[{ text }] }]
   log: [],    // o que aparece na seção: [{ q, reply, done, bad, err }]
   busy: null, // AbortController do pedido em andamento
   MAX_ACTS: 80,
 };
-function iaPref() { try { const o = JSON.parse(localStorage.getItem('mola-ia') || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } }
-function iaSetPref(p) { try { localStorage.setItem('mola-ia', JSON.stringify({ ...iaPref(), ...p })); } catch (e) {} }
-const iaModel = () => iaPref().model || IA.models[0][0];
+function iaEndpoint() {
+  if (window.IA_URL) return window.IA_URL;
+  const local = location.protocol === 'file:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  return (local && IA_SITE ? IA_SITE.replace(/\/$/, '') : '') + '/api/ia';
+}
+try { localStorage.removeItem('mola-ia'); } catch (e) {} // a chave que a 1ª versão guardava no navegador: não é mais usada
 
 /* ------------ o que a IA pode mudar (e em que faixa) ------------ */
 const IA_COMMON = ['opacity', 'x', 'y', 'start', 'end', 'in', 'out', 'idle', 'inDur', 'outDur', 'inSpeed', 'inInt', 'outSpeed', 'outInt', 'idleSpeed', 'idleInt'];
@@ -326,35 +331,30 @@ async function iaApply(plan) {
   return { done, bad };
 }
 
-/* ------------ falar com o Gemini ------------ */
-function iaErr(st, j) {
-  const m = (j && j.error && j.error.message) || '';
-  if (st === 400 && /api[ _-]?key/i.test(m)) return 'O Google não aceitou a chave. Confira em ⚙.';
-  if (st === 401 || st === 403) return 'O Google não aceitou a chave (sem permissão). Confira em ⚙.';
-  if (st === 404) return `O modelo "${iaModel()}" não foi encontrado. Escolha outro em ⚙.`;
-  if (st === 429) return 'Limite do plano gratuito atingido agora. Espere um pouco ou troque para um Flash-Lite em ⚙.';
-  if (st >= 500) return 'O Gemini está fora do ar ou ocupado. Tente de novo em instantes.';
-  return 'Erro do Gemini' + (m ? ': ' + m.slice(0, 200) : ` (${st})`);
-}
-async function iaCall(sys, contents, key, signal) {
+/* ------------ falar com a IA (função api/ia.js) ------------ */
+const IA_ERRS = {
+  off:'A IA ainda não foi ligada no servidor do Mola.',
+  quota:'A IA atingiu o limite de hoje. Tente de novo mais tarde.',
+  busy:'Muitos pedidos seguidos. Espere alguns minutos e tente de novo.',
+  key:'A IA está com um problema de configuração no servidor.',
+  refused:'A IA não quis fazer esse pedido. Tente escrever de outro jeito.',
+  empty:'A IA não respondeu nada. Tente de novo.',
+  big:'O arquivo é grande demais para mandar à IA de uma vez.',
+  origin:'A IA só responde ao próprio site do Mola.',
+  down:'A IA está fora do ar agora. Tente de novo em instantes.',
+};
+async function iaCall(sys, contents, signal) {
   if (window.IA_DEV) { const r = await window.IA_DEV.ask(sys, contents); return typeof r === 'string' ? r : JSON.stringify(r); }
-  let json = true;
-  for (let tries = 0; tries < 2; tries++) {
-    const body = { systemInstruction:{ parts:[{ text:sys }] }, contents, generationConfig:{ temperature:.6, ...(json ? { responseMimeType:'application/json' } : {}) } };
-    let res;
-    try { res = await fetch(IA.url(iaModel()), { method:'POST', signal, headers:{ 'content-type':'application/json', 'x-goog-api-key':key }, body:JSON.stringify(body) }); }
-    catch (e) { if (e.name === 'AbortError') throw e; throw new Error('Não consegui falar com o Gemini. Confira a internet.'); }
-    const j = await res.json().catch(() => null);
-    if (!res.ok) {
-      if (res.status === 400 && json && /mime/i.test((j && j.error && j.error.message) || '')) { json = false; continue; } // modelo sem saída JSON: pede em texto
-      throw new Error(iaErr(res.status, j));
-    }
-    const c = j && j.candidates && j.candidates[0];
-    const txt = ((c && c.content && c.content.parts) || []).filter(p => !p.thought && typeof p.text === 'string').map(p => p.text).join('');
-    if (!txt) throw new Error((c && c.finishReason === 'SAFETY') || (j && j.promptFeedback && j.promptFeedback.blockReason) ? 'O Gemini recusou esse pedido.' : 'O Gemini não respondeu nada. Tente de novo.');
-    return txt;
+  let res;
+  try { res = await fetch(iaEndpoint(), { method:'POST', signal, headers:{ 'content-type':'application/json' }, body:JSON.stringify({ system:sys, contents }) }); }
+  catch (e) {
+    if (e.name === 'AbortError') throw e;
+    throw new Error(location.protocol === 'file:' && !IA_SITE ? 'Aberto direto do computador, a IA não tem servidor. Use o site do Mola.' : 'Não consegui falar com a IA. Confira a internet.');
   }
-  throw new Error('O Gemini não respondeu no formato certo.');
+  const j = await res.json().catch(() => null);
+  if (j && j.text) return j.text;
+  if (res.status === 404 && !j) throw new Error('A IA não está disponível neste endereço. Use o site do Mola.');
+  throw new Error(IA_ERRS[j && j.error] || IA_ERRS.down);
 }
 function iaParse(t) {
   if (t && typeof t === 'object') return t;
@@ -367,14 +367,12 @@ function iaParse(t) {
 async function iaAsk() {
   const ta = document.getElementById('iaIn'), q = ta.value.trim();
   if (!q || IA.busy) return;
-  const key = iaPref().key;
-  if (!key && !window.IA_DEV) { iaSettings(document.getElementById('iaCfg')); toast('Cole a chave do Gemini para começar'); return; }
   const ctrl = new AbortController(); IA.busy = ctrl;
   const entry = { q, reply:'', done:[], bad:[], err:'' }; IA.log.push(entry); if (IA.log.length > 8) IA.log.shift();
   iaRender();
   try {
     const user = 'ESTADO DO ARQUIVO (JSON):\n' + JSON.stringify(iaContext()) + '\n\nPEDIDO:\n' + q;
-    const raw = await iaCall(iaSystem(), [...IA.hist, { role:'user', parts:[{ text:user }] }], key, ctrl.signal);
+    const raw = await iaCall(iaSystem(), [...IA.hist, { role:'user', parts:[{ text:user }] }], ctrl.signal);
     if (ctrl.signal.aborted) throw Object.assign(new Error(), { name:'AbortError' });
     const plan = iaParse(raw);
     if (!plan || typeof plan !== 'object') throw new Error('A IA respondeu fora do formato. Tente de novo ou escreva de outro jeito.');
@@ -389,12 +387,10 @@ async function iaAsk() {
 }
 
 /* ------------ seção "IA" na coluna da esquerda ------------ */
-const IA_GEAR = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/></svg>';
 function iaRender() {
   const log = document.getElementById('iaLog'), go = document.getElementById('iaGo'); if (!log) return;
   go.textContent = IA.busy ? 'Parar' : 'Pedir';
   log.innerHTML = '';
-  if (!iaPref().key && !window.IA_DEV) log.append(h('p', { class:'hint', text:'Para usar, cole a chave do Gemini em ⚙ (grátis no Google AI Studio).' }));
   for (const e of IA.log) {
     const kids = [h('div', { class:'ia-q', text:e.q })];
     if (e === IA.log[IA.log.length - 1] && IA.busy) kids.push(h('div', { class:'ia-d', text:'Pensando…' }));
@@ -407,30 +403,13 @@ function iaRender() {
   if (IA.log.length && !IA.busy) log.append(h('button', { class:'btn small ghost ia-clear', text:'Começar outra conversa', onclick:() => { IA.hist = []; IA.log = []; iaRender(); } }));
   log.scrollTop = log.scrollHeight;
 }
-function iaSettings(anchor) {
-  openPop(anchor, 'IA', () => {
-    const p = iaPref();
-    const key = h('input', { type:'password', id:'iaKey', value:p.key || '', placeholder:'Cole a chave aqui', autocomplete:'off', spellcheck:'false' });
-    key.addEventListener('change', () => { iaSetPref({ key:key.value.trim() }); iaRender(); });
-    const sel = h('select', { id:'iaModel' }, IA.models.map(([v, t]) => h('option', { value:v, text:t, selected:v === iaModel() })));
-    if (!IA.models.some(m => m[0] === iaModel())) sel.append(h('option', { value:iaModel(), text:iaModel(), selected:true }));
-    sel.addEventListener('change', () => iaSetPref({ model:sel.value }));
-    return [
-      field('Chave do Gemini', key, 'iaKey', true),
-      field('Modelo', sel, 'iaModel', true),
-      h('p', { class:'hint', text:'Grátis no plano gratuito do Google, com limite por dia. No gratuito o Google pode usar o que você manda para melhorar os produtos dele. A chave fica só neste navegador, fora do arquivo.' }),
-      h('button', { class:'btn small', text:'Criar uma chave no Google AI Studio', onclick:() => window.open('https://aistudio.google.com/apikey', '_blank', 'noopener') }),
-    ];
-  }, { key:'ia' });
-}
 function iaInit() {
   const box = document.getElementById('iaBox'); if (!box || box._on) return; box._on = true;
   const ta = h('textarea', { id:'iaIn', rows:3, lang:'pt-BR', spellcheck:'true', 'aria-label':'Pedido para a IA',
     placeholder:'Peça em texto. Ex.: post de Black Friday com título, "-40%" em destaque e botão Comprar' });
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); iaAsk(); } });
   const go = h('button', { class:'btn small', id:'iaGo', title:'Pedir (Ctrl + Enter)', text:'Pedir', onclick:() => IA.busy ? IA.busy.abort() : iaAsk() });
-  const cfg = h('button', { class:'icon-btn', id:'iaCfg', title:'Chave e modelo da IA', 'aria-label':'Chave e modelo da IA', html:IA_GEAR, onclick:e => iaSettings(e.currentTarget) });
-  box.append(ta, h('div', { class:'ia-row' }, [go, cfg]), h('div', { class:'ia-log', id:'iaLog', 'aria-live':'polite' }));
+  box.append(ta, h('div', { class:'ia-row' }, [go]), h('div', { class:'ia-log', id:'iaLog', 'aria-live':'polite' }));
   iaRender();
 }
 document.addEventListener('DOMContentLoaded', iaInit);
