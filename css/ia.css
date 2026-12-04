@@ -1,0 +1,13 @@
+/* IA: pedir em texto (js/ia.js) */
+.ia-box{display:flex;flex-direction:column;gap:8px}
+.ia-box textarea{width:100%;box-sizing:border-box;min-height:64px;font-size:12px}
+.ia-row{display:flex;gap:6px;align-items:center}
+.ia-row .btn{flex:1;height:var(--ctl)}
+.ia-log{display:flex;flex-direction:column;gap:10px;max-height:280px;overflow:auto}
+.ia-log:empty{display:none}
+.ia-it{display:flex;flex-direction:column;gap:3px;font-size:11.5px;line-height:1.4;padding-top:8px;border-top:1px solid var(--line)}
+.ia-q{color:var(--muted)}
+.ia-a{color:var(--fg)}
+.ia-d{color:var(--faint);font-size:11px}
+.ia-e{color:var(--danger)}
+.ia-clear{align-self:flex-start}
