@@ -7193,6 +7193,7 @@ function drillSelect(L, g0) { // g0: clique no fundo pintado de um frame (não n
   if (g0) L = gleaves(next).find(l => l.id === L.id) || gleaves(next)[0];
   if (!next) { select(L.id, true); return; } // último nível: escolhe o item (editar é outro clique duplo ou Enter)
   RT.picks = new Set(gleaves(next).map(l => l.id)); RT.selected = L.id; renderLayers(); renderProps(); needs = true;
+  RT.drilled = RT.picks; // chegou aqui por clique duplo (um frame de um item só: o próximo clique duplo já edita)
 }
 cv.addEventListener('dblclick', ev => {
   if (RT.pen || RT.vec) return; // caneta e edição de pontos tratam o clique sozinhas
@@ -7205,13 +7206,11 @@ cv.addEventListener('dblclick', ev => {
   }
   if (ev.shiftKey || ev.ctrlKey || ev.metaKey) return; // Shift/Ctrl + clique duplo só soma o item, não sobe para o grupo
   const pk0 = pickedLayers();
-  if (L.grp && (L.type === 'text' || L.type === 'cta') && !L.locked && pk0.length === 1 && pk0[0] === L && !wholeGroup()) { editText(L); return; } // texto/botão de dentro de frames já escolhido sozinho: o clique duplo edita; antes disso só desce um nível (até escolher o texto)
-  if (L.grp && (L.type === 'text' || L.type === 'cta') && !L.locked && pk0.length === 1 && pk0[0] === L) { editText(L); return; } // frame (ou frames embrulhados) escolhido que só tem este texto: não há mais nível para descer, edita (a Caixa precisava de um clique duplo a mais)
+  if (L.grp && (L.type === 'text' || L.type === 'cta') && !L.locked && pk0.length === 1 && pk0[0] === L && !wholeGroup()) { editText(L); return; } // texto/botão de dentro de frames já escolhido sozinho: o clique duplo edita; antes disso só desce um nível (até escolher o texto)  if (L.grp && (L.type === 'text' || L.type === 'cta')) {
+  if (L.grp && (L.type === 'text' || L.type === 'cta') && !L.locked && pk0.length === 1 && pk0[0] === L && RT.drilled === RT.picks) { editText(L); return; } // frame de dentro, só com o texto, a que se desceu pelo clique duplo anterior
   if (L.grp && (L.type === 'text' || L.type === 'cta')) {
-    // grupo solto (sem frame em volta) escolhido inteiro: o clique duplo no texto já edita, em vez de só descer até ele e pedir outro clique duplo
-    // (reclamação do usuário: texto sobre uma forma, no grupo girado, "dois cliques e não consigo editar"). Com frames dentro de frames continua por níveis.
-    // Frame com layout automático NÃO entra aqui: o 1º clique duplo só escolhe o texto (como um texto comum, dá para arrastar), o 2º edita (pedido do usuário)
-    // Agora vale também para grupo solto: o 1º clique duplo só escolhe o texto, o 2º edita (pedido do usuário)
+    // frame ou grupo escolhido inteiro (também o de um texto só, como a Caixa): o 1º clique duplo só escolhe o texto (como um texto
+    // comum, dá para arrastar); o 2º, no texto já escolhido sozinho, edita (pedido do usuário, duas vezes)
     drillSelect(L);
     return;
   }
