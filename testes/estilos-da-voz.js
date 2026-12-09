@@ -81,7 +81,9 @@ function wav(f, sr = 48000, secs = 6) {
   await addWav('estilo-voz-eco.wav', wav(t => {
     let v = 0;
     for (const w of words) {
-      if (t >= w && t < w + .3) v += Math.sin(2 * Math.PI * 300 * t) * .3 * Math.min(1, (t - w) / .01, (w + .3 - t) / .01);
+      // "palavra" com cara de fala: 3 sílabas de 0,1 s (volume sobe e desce) e o tom deslizando de 200 a 260 Hz, com harmônicos
+      if (t >= w && t < w + .3) { const u = t - w, ph = 2 * Math.PI * (200 * u + 100 * u * u), env = Math.sin(Math.PI * (u % .1) / .1) ** .6;
+        v += (Math.sin(ph) + .5 * Math.sin(2 * ph) + .3 * Math.sin(3 * ph)) * .2 * env; }
       if (t >= w) v += rnd() * .12 * Math.exp(-(t - w) / .12) * Math.min(1, (t - w) / .3);
     }
     return v;
@@ -95,7 +97,7 @@ function wav(f, sr = 48000, secs = 6) {
   const dB = 20 * Math.log10(tail1 / tail0);
   ok(dB < -6, 'Tirar eco: a cauda depois de cada palavra cai mais de 6 dB', { tail0, tail1, dB:+dB.toFixed(1) });
   ok(word1 > word0 * .7, 'a palavra continua', { word0, word1 });
-  console.log('     limpar o eco de 6 s + 3 misturas:', ms, 'ms');
+  console.log('     limpar o eco de 6 s + 3 misturas:', ms, 'ms; cauda', dB.toFixed(1), 'dB; palavra', (20 * Math.log10(word1 / word0)).toFixed(1), 'dB');
   const r3 = await p.evaluate(() => document.querySelector('#props .voice-card').textContent.includes('Força'));
   ok(r3, 'Tirar eco ligado mostra a Força');
   await p.locator('#props .voice-card .field', { hasText:'Força' }).locator('button', { hasText:'Forte' }).click(); await p.waitForTimeout(200);

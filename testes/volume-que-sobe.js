@@ -87,7 +87,8 @@ const ok = (c, msg, extra) => { if (c) console.log('ok   ' + msg); else { falhas
   const lay = await p.evaluate(() => { const A = S.layers.find(l => l.type === 'audio'); return { s:A.start, e:A.end ?? S.duration, vid:!!(selL() && selL().video) }; });
   ok(lay.vid, 'o vídeo fica escolhido depois de importar', lay);
   const mixL = () => p.evaluate(async ({ s, e }) => {
-    const m = await buildMix(48000, S.duration), d = m.getChannelData(0), m0 = (e - s) / 2 + s;
+    LIM.on = false; // o som deste vídeo é alto: compara os volumes sem o limitador do fim da mistura
+    const m = await buildMix(48000, S.duration); LIM.on = true; const d = m.getChannelData(0), m0 = (e - s) / 2 + s;
     const rms = (t0, t1) => { let q = 0, n = 0; for (let i = Math.floor(t0 * 48000); i < t1 * 48000; i++) { q += d[i] * d[i]; n++; } return +Math.sqrt(q / n).toFixed(4); };
     return { a:rms(s + .3, m0 - .3), b:rms(m0 + 1.2, e - .3) };
   }, lay);

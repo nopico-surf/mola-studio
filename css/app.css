@@ -585,6 +585,9 @@ textarea{border-color:transparent;background:var(--raised);border-radius:5px;pad
 .sil-card .sil-head{font-size:12px;font-weight:600;color:var(--fg)}
 .sil-card .field .segs button{background:var(--raised-2)}
 .sil-card .field .segs button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-on)}
+.sil-card .chip{background:var(--raised-2)}
+.sil-card .chip:hover{background:var(--line-2)}
+.sil-card .chip[aria-pressed="true"],.sil-card .chip[aria-pressed="true"]:hover{border-color:var(--accent);background:var(--accent-on)}
 .sil-card .sil-go{width:100%;height:var(--ctl);justify-content:center;background:var(--raised-2)}
 .sil-card .sil-go:hover{background:var(--line-2)}
 .sil-card .sil-res{display:grid;gap:8px;padding-top:8px;border-top:1px solid var(--line-2)}

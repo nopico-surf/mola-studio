@@ -452,6 +452,8 @@ const CAP_STYLES = {
     props:{ weight:900, upper:true, italic:false, size:84, color:'#FFFFFF', ls:0, wsp:.26, lh:1.12, stroke:true, strokeColor:'#000000', strokeW:13, strokePos:'outside', shadow:'none', tbg:false } },
   clean:{ name:'Frase', tip:'Legenda clássica, com fundo, frase por frase', mode:'clean', words:12, lines:2, ch:30, punct:true, hl:null,
     props:{ weight:600, upper:false, italic:false, size:50, color:'#FFFFFF', ls:0, wsp:0, lh:1.12, stroke:false, shadow:'none', tbg:true, hl:'#000000B3', hlPadX:.38, hlPadY:.14, hlRad:.22, hlBox:'line' } },
+  plain:{ name:'Seco', tip:'Sem animação: o trecho aparece e some de uma vez, um direto no outro', mode:'plain', words:5, lines:2, ch:20, hl:null, tr:'cut',
+    props:{ weight:800, upper:false, italic:false, size:64, color:'#FFFFFF', ls:0, wsp:0, lh:1.1, stroke:true, strokeColor:'#000000', strokeW:9, strokePos:'outside', shadow:'none', tbg:false } },
 };
 const capStyle = L => CAP_STYLES[L.capStyle] || CAP_STYLES.karaoke;
 const capOff = L => (L.start || 0) - (L.capt.t0 || 0);
@@ -460,6 +462,7 @@ function capApplyStyle(L, id) {
   const st = CAP_STYLES[id]; if (!st) return;
   Object.assign(L, st.props, { capStyle:id, capWords:st.words, capLines:st.lines, capCh:st.ch, capPunct:!!st.punct });
   if (st.hl) L.capHl = st.hl === 'accent' ? S.brand.colors[2] : st.hl;
+  if (st.tr) delete L.capTr; // estilo seco: troca direta, sem transição
   RT.layout.clear();
 }
 const capShow = (w, punct) => punct ? w : w.replace(/[.,;:]+$/, '') || w; // sem pontuação no fim (a não ser ? ! …)
@@ -627,6 +630,7 @@ function capState(L, b, k, tl, cur) {
     }
     case 'impact': return { a:enter * fade, sc:pop0 * (on ? 1 + .16 * Ease.backOut(clamp(ts / .18), .6) : 1), col:on ? hl : null };
     case 'box': return { a:enter * fade, sc:pop0, col:on && L.capInk ? L.capInk : null };
+    case 'plain': return {}; // sem fade, sem escala, sem cor: liga e desliga
     case 'clean': return { a:clamp(age / .15) * (b.join ? 1 : clamp((b.e - tl) / .15)) };
     default: return { a:enter * fade, sc:pop0, col:on ? hl : null }; // karaokê: só a cor (ampliar a palavra invade a vizinha)
   }

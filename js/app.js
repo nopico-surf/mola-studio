@@ -10110,7 +10110,7 @@ function vfxChain(off, A, out) {
   ns[ns.length - 1].connect(out); return ns[0];
 }
 /* tirar eco (pedido do usuário): L.vEcho = 1 Leve, 2 Médio, 3 Forte (ECHO_LV). Redução da reverberação tardia (Lebart/Habets):
-   a cauda da sala é estimada a cada faixa de frequência como a potência de 53 ms antes, atenuada pelo tempo de decaimento da
+   a cauda da sala é estimada a cada faixa de frequência como a potência de 80 ms antes (o que chega antes disso conta como a própria voz), atenuada pelo tempo de decaimento da
    sala (t60, 60 dB em t60 s), e tirada com o mesmo ganho "decision-directed" do Tirar ruído (sem chiado de "água"), suavizado
    entre faixas, com piso. Mesmo STFT do denoiseBuf; estéreo com o mesmo ganho nos dois canais. O arquivo é limpo uma vez
    (DEECHO, pelo arquivo + ruído + força). Peso igual ao Tirar ruído: ~0,5 s por minuto na 1ª vez e uma cópia do som (~23 MB
@@ -10125,7 +10125,7 @@ function dereverbed(id, buf, den, lv) {
 }
 async function dereverbBuf(buf, P) {
   const N = 1024, H = N / 2, B = N / 2 + 1, len = buf.length, nc = buf.numberOfChannels, F = Math.ceil(len / H) + 1, sr = buf.sampleRate;
-  const Nd = Math.max(1, Math.round(.053 * sr / H)), dec = Math.pow(10, -6 * Nd * H / sr / P.t60) * P.b, floor = Math.pow(10, P.fl / 20);
+  const Nd = Math.max(1, Math.round(.08 * sr / H)), dec = Math.pow(10, -6 * Nd * H / sr / P.t60) * P.b, floor = Math.pow(10, P.fl / 20);
   const win = new Float32Array(N); for (let i = 0; i < N; i++) win[i] = Math.sin(Math.PI * (i + .5) / N);
   const chs = []; for (let c = 0; c < nc; c++) chs.push(buf.getChannelData(c));
   const out = chs.map(() => new Float32Array(len)), re = new Float64Array(N), im = new Float64Array(N), Pw = new Float64Array(B);
@@ -10163,12 +10163,14 @@ async function dereverbBuf(buf, P) {
   return res;
 }
 /* limitador no fim da mistura (pedido do usuário: "aumentar ainda mais sem distorcer"): só age onde a soma passaria de −1 dBFS
-   (LIM_CEIL); no resto o som sai igual. Ganho que já chega abaixo antes do pico (olha 5 ms à frente: mínimo por blocos de 5 ms,
+   (LIM.ceil); no resto o som sai igual. Ganho que já chega abaixo antes do pico (olha 5 ms à frente: mínimo por blocos de 5 ms,
    este + o seguinte, depois média de 5 ms, então o ganho nunca passa do que o pico pede) e volta devagar (120 ms), sem o
    chiado de corte. Por isso o Volume vai até VOL_MAX (400%) e música + voz + efeitos somados não estouram. Prévia, legenda e
-   MP4 iguais (está no buildMix). Peso: nada se nada passa do teto; senão ~2 passadas no som (10 min ≈ 0,3 s) */
-const LIM_CEIL = .891;
-function limitBuf(buf, ceil = LIM_CEIL) {
+   MP4 iguais (está no buildMix). Peso: nada se nada passa do teto; senão ~2 passadas no som (10 min ≈ 0,3 s).
+   LIM.on = false desliga (para comparar, como FC.on) */
+const LIM = { on:true, ceil:.891 };
+function limitBuf(buf, ceil = LIM.ceil) {
+  if (!LIM.on) return 0;
   const nc = buf.numberOfChannels, n = buf.length, ch = []; for (let c = 0; c < nc; c++) ch.push(buf.getChannelData(c));
   const L = Math.max(1, Math.round(buf.sampleRate * .005)), nb = Math.ceil(n / L) + 1, bmin = new Float32Array(nb).fill(1);
   let over = false;
