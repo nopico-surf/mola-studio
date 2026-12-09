@@ -652,14 +652,97 @@ function capRestBounds(L) {
   const lay = layoutText(L, caseTxt(L, L.text || ' ')), pl = placeOf(L), fit = textFit(L, lay, pl), fk = fit.k * pl.k;
   L._bounds = { x:fit.ax - lay.blockW * fk / 2, y:fit.ay - lay.blockH * fk / 2, w:lay.blockW * fk, h:lay.blockH * fk, k:fk };
 }
+/* ------------ transição entre trechos (pedido do usuário: "uns 5 presets de transição de uma legenda para outra") ------------
+   L.capTr = id de CAP_TR (ausente = 'cut', a troca direta de sempre), L.capTrDur = segundos de cada troca.
+   Trechos colados (b.join): o que sai e o que entra se cruzam numa janela de capTrDur centrada na emenda; com vão entre
+   eles, cada um entra nos primeiros capTrDur e sai nos últimos. O movimento é do bloco inteiro: cada palavra recebe o
+   deslocamento/escala/desfoque somado ao estado do estilo (karaokê, pop…), em volta do centro do bloco (L._capXf, em drawText). */
+const CAP_TR = {
+  cut:{ name:'Corte', tip:'Troca direta, sem movimento' },
+  rise:{ name:'Subir', tip:'O trecho sobe e sai; o próximo vem de baixo' },
+  push:{ name:'Empurrar', tip:'O trecho sai para a esquerda, empurrado pelo próximo' },
+  zoom:{ name:'Zoom', tip:'O trecho cresce e some; o próximo vem de longe' },
+  blur:{ name:'Desfocar', tip:'Um desfoca e some, o outro surge nítido' },
+  flip:{ name:'Virar', tip:'O trecho vira como um cartão e dá lugar ao próximo', seq:true },
+};
+const capTrOf = L => CAP_TR[L.capTr] ? L.capTr : 'cut';
+const capTrDur = L => clamp(L.capTrDur ?? .25, .08, 1);
+// que trechos estão na tela em tl e em que ponto da troca: [{ b, mode:'in'|'out', u (0..1, ausente = parado), vs, ve }]
+function capTrPlan(L, bl, tl) {
+  const D = capTrDur(L), half = D / 2, out = [];
+  let r = -1; for (let k = 0; k < bl.length; k++) if (bl[k].s <= tl + half + 1e-4) r = k; else break;
+  for (let k = Math.max(0, r - 1); k <= r && k < bl.length; k++) {
+    const b = bl[k], pj = k > 0 && bl[k - 1].join, nj = b.join;
+    const vs = b.s - (pj ? half : 0), ve = b.e + (nj ? half : 0);
+    if (tl < vs || tl >= ve) continue;
+    const d = Math.min(D, (ve - vs) / 2);
+    const ui = clamp((tl - vs) / d), uo = clamp((tl - (ve - d)) / d);
+    out.push(uo > 0 ? { b, mode:'out', u:uo, vs, ve } : ui < 1 ? { b, mode:'in', u:ui, vs, ve } : { b, mode:'hold', vs, ve });
+  }
+  return out.sort((p, q) => (p.mode === 'out' ? 0 : 1) - (q.mode === 'out' ? 0 : 1)); // o que entra fica por cima
+}
+// o estado extra de cada palavra: o = quanto o bloco está longe do repouso (0..1), sg = -1 saindo, +1 entrando
+function capTrXf(L, kind, mode, u, b) {
+  const seq = CAP_TR[kind].seq;
+  let o;
+  if (mode === 'out') o = Ease.cubicInOut(seq ? clamp(u * 2) : u);
+  else o = 1 - Ease.cubicOut(seq ? clamp(u * 2 - 1) : u);
+  const sg = mode === 'out' ? -1 : 1;
+  return (st, px, py, lay) => {
+    const size = lay.size; let dx = 0, dy = 0, s = 1, f = 1, a = 1, bl = 0;
+    switch (kind) {
+      case 'rise': dy = -sg * o * size * 1.2; a = clamp(1 - o * 1.35); break;
+      case 'push': dx = sg * o * (lay.blockW * .9 + size * 1.5); a = clamp(1 - o * 1.25); break;
+      case 'zoom': s = mode === 'out' ? 1 + o * .55 : 1 - o * .45; a = clamp(1 - o * 1.05); bl = o * size * .06; break;
+      case 'blur': bl = o * size * .3; s = 1 - sg * .05 * o; a = clamp(1 - o * .95); break;
+      case 'flip': f = Math.max(.001, Math.cos(o * Math.PI / 2)); a = clamp(1 - o * o * o); break;
+    }
+    // escalar o bloco em volta do centro dele: a palavra anda (s − 1) × posição e escala em volta de si mesma
+    return { ...st, a:(st.a ?? 1) * a, sc:(st.sc ?? 1) * s, sy:(st.sy ?? 1) * f, blur:(st.blur || 0) + bl,
+      dx:(st.dx || 0) + dx + (s - 1) * px, dy:(st.dy || 0) + dy + (s * f - 1) * py };
+  };
+}
+// escolher uma troca leva a agulha (parada) até uma emenda entre trechos colados, para ver o efeito
+function previewTr(L) {
+  if (capTrOf(L) === 'cut') return;
+  const bl = capBlocks(L), off = capOff(L); let best = null;
+  for (let k = 0; k < bl.length - 1; k++) { if (!bl[k].join) continue; const x = bl[k].e + off; if (best === null || Math.abs(x - T) < Math.abs(best - T)) best = x; }
+  if (best === null) return;
+  pause(); T = clamp(best - capTrDur(L) * .2, 0, S.duration); RT.userSeek = true; needs = true;
+}
+// uma vista da camada com o texto de um trecho (drawText desenha só o que tem na vista)
+function capView(L, b, off, tl, from, to) {
+  let cur = -1; for (let k = 0; k < b.ws.length; k++) if (b.ws[k].s <= tl + 1e-4) cur = k;
+  const V = Object.create(L);
+  Object.assign(V, { _capView:true, text:b.text, start:from + off, end:to + off, in:'cut', out:'cut', inDur:0, outDur:0, runs:undefined });
+  return { V, cur };
+}
 // chamado por drawText quando a camada tem L.capt
 function drawCaption(ctx, L, t, R) {
   if (!phase(L, t)) return;
-  const bl = capBlocks(L), off = capOff(L), tl = t - off, b = capAt(bl, tl);
+  const bl = capBlocks(L), off = capOff(L), tl = t - off, kind = capTrOf(L);
+  if (kind !== 'cut') {
+    const plan = capTrPlan(L, bl, tl);
+    if (!plan.length) { capRestBounds(L); return; }
+    for (const p of plan) {
+      const { V, cur } = capView(L, p.b, off, tl, p.vs, p.ve);
+      // a troca substitui o fade de entrada e saída do estilo: o trecho "já entrou" e "nunca acaba" para o estado das palavras
+      const bb = { ...p.b, s:p.b.s - 1, join:true };
+      V._capSt = k => capState(L, bb, k, tl, cur);
+      const xf = p.mode !== 'hold' ? capTrXf(L, kind, p.mode, p.u, p.b) : null;
+      if (xf) V._capXf = xf;
+      if (capStyle(L).mode === 'box') V._capPre = (c, lay) => { // a caixa acompanha o bloco: mesma troca, em volta do centro
+        c.save(); if (xf) { const s = xf({}, 0, 0, lay); c.translate(s.dx, s.dy); c.scale(s.sc, s.sc * s.sy); c.globalAlpha *= s.a; }
+        capBox(c, lay, L, bb, tl, cur); c.restore();
+      };
+      drawText(ctx, V, t, R);
+      L._bounds = V._bounds;
+    }
+    return;
+  }
+  const b = capAt(bl, tl);
   if (!b) { capRestBounds(L); return; }
-  let cur = -1; for (let k = 0; k < b.ws.length; k++) if (b.ws[k].s <= tl + 1e-4) cur = k;
-  const V = Object.create(L);
-  Object.assign(V, { _capView:true, text:b.text, start:b.s + off, end:b.e + off, in:'cut', out:'cut', inDur:0, outDur:0, runs:undefined });
+  const { V, cur } = capView(L, b, off, tl, b.s, b.e);
   V._capSt = k => capState(L, b, k, tl, cur);
   if (capStyle(L).mode === 'box') V._capPre = (c, lay) => capBox(c, lay, L, b, tl, cur);
   drawText(ctx, V, t, R);
@@ -915,6 +998,9 @@ function capSecs(L) {
     h('button', { type:'button', class:'chip', 'aria-pressed':String((L.capStyle || 'karaoke') === id), title:s.tip, text:s.name, onclick:() => { pushUndo(); for (const o of peersOf(L)) if (o.capt) capApplyStyle(o, id); changed({ props:true }); renderProps(); } })));
   const out = [h('h3', { text:'Legenda', 'data-sum':st.name }), field('Estilo', chips, null, true)];
   out.push(h('div', { class:'row' }, [h('button', { class:'btn small', text:'Salvar como padrão', title:'Toda legenda nova nasce com este estilo (editar em Adicionar, lápis da Legenda)', onclick:() => compFromLayer(L, 'caption') })]));
+  out.push(field('Troca de trecho', h('div', { class:'chips leg-styles', role:'group', 'aria-label':'Transição de uma legenda para a outra' }, Object.entries(CAP_TR).map(([id, s]) =>
+    h('button', { type:'button', class:'chip', 'aria-pressed':String(capTrOf(L) === id), title:s.tip, text:s.name, onclick:() => { pushUndo(); for (const o of peersOf(L)) if (o.capt) o.capTr = id; changed({ props:true }); renderProps(); previewTr(L); } }))), null, true));
+  if (capTrOf(L) !== 'cut') out.push(rangeF(L, 'capTrDur', 'Duração da troca', .08, 1, .01, v => (+v).toFixed(2).replace('.', ',') + 's', { get:() => capTrDur(L) }));
   if (st.hl) out.push(colorF(L, 'capHl', st.mode === 'box' ? 'Cor da caixa' : 'Cor do destaque'));
   if (st.mode === 'box') { L.capInk ??= L.color; out.push(colorF(L, 'capInk', 'Cor da palavra na caixa')); }
   if (st.mode !== 'one') out.push(rangeF(L, 'capWords', 'Palavras por vez', 1, 12, 1, v => String(Math.round(v))),

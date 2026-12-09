@@ -455,6 +455,9 @@ function openComps(id = 'title') {
         put(h('p', { class:'hint', text:'Toda legenda gerada nasce com este estilo. As palavras vêm da fala do vídeo.' }),
           field('Estilo', h('div', { class:'chips leg-styles', role:'group', 'aria-label':'Estilo da legenda' }, Object.entries(CAP_STYLES).map(([id, s]) =>
             h('button', { type:'button', class:'chip', 'aria-pressed':String(P.capStyle === id), title:s.tip, text:s.name, onclick:() => { pushUndo(); capApplyStyle(P, id); draw(); } }))), null, true),
+          field('Troca de trecho', h('div', { class:'chips leg-styles', role:'group', 'aria-label':'Transição de uma legenda para a outra' }, Object.entries(CAP_TR).map(([id, s]) =>
+            h('button', { type:'button', class:'chip', 'aria-pressed':String((CAP_TR[P.capTr] ? P.capTr : 'cut') === id), title:s.tip, text:s.name, onclick:() => { pushUndo(); P.capTr = id; draw(); } }))), null, true),
+          CAP_TR[P.capTr] && P.capTr !== 'cut' ? rangeF(P, 'capTrDur', 'Duração da troca', .08, 1, .01, v => (+v).toFixed(2).replace('.', ',') + 's', { get:() => P.capTrDur ?? .25 }) : null,
           st.hl ? colorPick('capHl', st.mode === 'box' ? 'Cor da caixa' : 'Cor do destaque') : null,
           st.mode === 'box' ? colorPick('capInk', 'Cor da palavra na caixa') : null);
         if (st.mode !== 'one') put(rangeF(P, 'capWords', 'Palavras por vez', 1, 12, 1, v => String(Math.round(v))),
@@ -577,7 +580,7 @@ function openComps(id = 'title') {
     if (!ov.contains(document.activeElement)) card.focus({ preventScroll:true });
   };
   const SHOWN = new Set(['text', 'font', 'weight', 'size', 'color', 'hl', 'ls', 'lh', 'align', 'upper', 'lower', 'cap', 'title', 'italic', 'bg', 'radius', 'padX', 'padY', 'kind', 'c1', 'c2', 'mh', 'sizeA', 'sizeS', 'drawColor', 'in', 'out', 'idle', 'inDur',
-    'capStyle', 'capWords', 'capLines', 'capCh', 'capPunct', 'capHl', 'capInk', 'wsp', 'shadow', 'maxW', 'outDur',
+    'capStyle', 'capTr', 'capTrDur', 'capWords', 'capLines', 'capCh', 'capPunct', 'capHl', 'capInk', 'wsp', 'shadow', 'maxW', 'outDur',
     'size', 'tbg', 'hlPadX', 'hlPadY', 'hlRad', 'hlBox', 'stroke', 'strokeW', 'strokeColor', 'strokePos', 'mode', 'fill', 'penFill', 'c3', 'c4']);
   const SHOWN_G = new Set(['mode', 'c1', 'c2', 'c3', 'c4', 'src', 'darken', 'angle', 'motion', 'grain', 'on', 'top', 'right', 'bottom', 'left',
     'format', 'duration', 'fps', 'slides', 'loop', 'fx', 'cam', 'intensity', 'speed', 'opacity']);

@@ -3348,6 +3348,7 @@ function drawText(ctx, L, t, R) {
         else if (unit === 'line') px = line.x0 + line.width / 2;
         else px = 0;
         py = (unit === 'all') ? 0 : (P && P.pivot === 'base' ? line.baseline : P && P.pivot === 'top' ? line.baseline - size * .74 : line.baseline - size * .34);
+        if (L._capXf) st = L._capXf(st, px, py, lay); // legenda: transição entre trechos (movimento do bloco inteiro em volta do centro)
         const ew = ewP && ewP.get(g); if (ew) st = ewApply(st, ew, px, py);
         const track = st.track ? (g.k - (nInLine - 1) / 2) * st.track : 0;
         // rastro: a mesma unidade alguns instantes antes, cada vez mais apagada
@@ -3978,6 +3979,8 @@ function drawBlockBody(ctx, L, G, info, R) {
     return;
   }
   if (L.type === 'image') {
+    const G0 = G, stamp = stampOn(L) && L.mask !== 'fit';
+    if (stamp && (G.img || !R.export)) { ctx.save(); ctx.fillStyle = stampV(L, 'stCol'); ctx.fill(stampPath(L, G)); ctx.restore(); G = stampInner(L, G); }
     if (G.img) {
       ctx.save();
       if (L.mask === 'circle') { ctx.beginPath(); ctx.ellipse(0, 0, G.w / 2, G.h / 2, 0, 0, TAU); }
@@ -3995,7 +3998,7 @@ function drawBlockBody(ctx, L, G, info, R) {
       ctx.restore();
       if (L.aVig && masked(L)) adjVignette(ctx, L.aVig, G.w, G.h);
       ctx.restore();
-      if (strokeSee(L)) strokeOnPath(ctx, L.mask === 'circle' ? (() => { const p = new Path2D(); p.ellipse(0, 0, G.w / 2, G.h / 2, 0, 0, TAU); return p; })() : rrectP(-G.w / 2, -G.h / 2, G.w, G.h, radOf(L)), L);
+      if (strokeSee(L)) strokeOnPath(ctx, stamp ? stampPath(L, G0) : L.mask === 'circle' ? (() => { const p = new Path2D(); p.ellipse(0, 0, G.w / 2, G.h / 2, 0, 0, TAU); return p; })() : rrectP(-G.w / 2, -G.h / 2, G.w, G.h, radOf(L)), L);
       drawDevice(ctx, L, G); // moldura de celular ou navegador em volta da máscara
     } else if (!R.export) {
       ctx.save(); rrect(ctx, -G.w / 2, -G.h / 2, G.w, G.h, radOf(L));
@@ -5663,9 +5666,35 @@ function imageMotion(L, t) {
 }
 
 /* ------------ moldura (celular, navegador) em volta da máscara da imagem; G = tamanho da máscara. Acompanha as animações ------------ */
-const DEVICES = { none:'Nenhuma', phone:'Celular', browser:'Navegador' };
+const DEVICES = { none:'Nenhuma', phone:'Celular', browser:'Navegador', stamp:'Selo' };
+/* Selo (pedido do usuário: foto com borda de papel picotada, como selo de correio): o papel ocupa a caixa da máscara inteira, com a
+   borda de fora picotada (a mesma Ondulação "Selo" da forma, waveBuild), e a foto fica por dentro, afastada `stB` px. Por ficar dentro
+   da caixa, seleção, alinhar, margem e layouts continuam valendo. O Contorno da imagem segue a borda picotada. */
+const STAMP_DEF = { stB:36, stW:30, stH:11, stIrr:0, stCol:'#F4EFE2' };
+const stampV = (L, k) => L[k] ?? STAMP_DEF[k];
+const stampOn = L => L.type === 'image' && L.device === 'stamp';
+const STAMPP = new WeakMap();
+function stampPath(L, G) {
+  let p = STAMPP.get(L); if (!p) STAMPP.set(L, p = { type:'shape', kind:'rect', radius:0, wave:true, waveKind:'stamp' });
+  p.waveSize = Math.max(6, stampV(L, 'stW')); p.waveH = Math.max(1, stampV(L, 'stH')); p.waveIrr = stampV(L, 'stIrr'); p.waveSeed = L.stSeed || 0;
+  const wv = waveGet(p, { w:G.w, h:G.h }); return wv ? wv.path : rrectP(-G.w / 2, -G.h / 2, G.w, G.h, 0);
+}
+// caixa da foto dentro do selo (a borda nunca come mais que 40% do lado)
+function stampInner(L, G) { const b = Math.min(Math.max(0, stampV(L, 'stB')), Math.min(G.w, G.h) * .4); return { ...G, w:G.w - b * 2, h:G.h - b * 2 }; }
+function stampFields(L) {
+  if (!stampOn(L)) return [];
+  const px = v => Math.round(v) + 'px', pct = v => Math.round(v * 100) + '%';
+  for (const k in STAMP_DEF) if (L[k] == null) L[k] = STAMP_DEF[k];
+  return [colorF(L, 'stCol', 'Cor do papel'),
+    rangeF(L, 'stB', 'Borda', 0, 200, 1, px, { cap:2000 }),
+    rangeF(L, 'stW', 'Picote ↔', 6, 120, 1, px, { cap:1000 }),
+    rangeF(L, 'stH', 'Picote ↕', 1, 60, 1, px, { cap:500 }),
+    rangeF(L, 'stIrr', 'Irregular', 0, 1, .01, pct),
+    (L.stIrr || 0) > 0 ? h('div', { class:'row' }, [h('button', { class:'btn small', text:'Sortear outro', title:'Outro picote irregular, com os mesmos valores', onclick:() => { pushUndo(); for (const o of peersOf(L)) o.stSeed = (o.stSeed || 0) + 1; changed(); } })]) : null,
+    h('p', { class:'hint', text:'Para inclinar o selo, agrupe a imagem (Ctrl+G) e gire o grupo. A linha escura em volta: Contorno ou Sombra.' })];
+}
 function drawDevice(ctx, L, G) {
-  if (L.type !== 'image' || !L.device || L.device === 'none') return;
+  if (L.type !== 'image' || !L.device || L.device === 'none' || L.device === 'stamp') return;
   const w = G.w, hh = G.h;
   ctx.save();
   if (L.device === 'phone') {
@@ -9807,12 +9836,15 @@ function snapToBeats() {
    o corte ou a velocidade mudam). Peso: ~3 M multiplicações por segundo de saída (1 min a 2× ≈ 0,1 s) e a memória do trecho
    esticado (~23 MB por minuto de saída; câmera lenta longa ocupa mais) */
 const STRETCH = new Map(); // id da camada → { k, buf }
-function vidStretch(A, buf, a, b, sp) {
+// pt = tom (estilo da voz, VFX): estica com WSOLA na velocidade sp / pt e lê de volta pt vezes mais rápido (interpolação cúbica):
+// a duração fica (b − a) / sp e o tom muda por pt
+function vidStretch(A, buf, a, b, sp, pt = 1) {
   for (const id of STRETCH.keys()) if (!S.layers.some(l => l.id === id)) STRETCH.delete(id);
-  const key = [A.aud, a, b, sp, buf.length, A.vDen || 0].join('|'), got = STRETCH.get(A.id); if (got && got.k === key) return got.buf;
+  const key = [A.aud, a, b, sp, pt, buf.length, A.vDen || 0, A.vEcho || 0].join('|'), got = STRETCH.get(A.id); if (got && got.k === key) return got.buf;
   const sr = buf.sampleRate, nc = buf.numberOfChannels, i0 = Math.round(a * sr), i1 = Math.min(buf.length, Math.round(b * sr));
+  const fin = Math.ceil((i1 - i0) / sp); sp /= pt;
   const N = Math.round(sr * .04) & ~1, Hs = N / 2, tol = Math.round(sr * .012), M = Hs, out = Math.ceil((i1 - i0) / sp);
-  if (out < 2 || i1 - i0 < 2) return null;
+  if (out < 2 || i1 - i0 < 2 || fin < 2) return null;
   // região de leitura com folga (zeros fora do arquivo), em mono para a busca
   const r0 = i0 - tol - N, rn = (i1 - i0) + 2 * (tol + N) + N, src = [], mono = new Float32Array(rn);
   for (let c = 0; c < nc; c++) {
@@ -9842,8 +9874,16 @@ function vidStretch(A, buf, a, b, sp) {
     }
     prev = pos;
   }
-  const res = new AudioBuffer({ length:out, numberOfChannels:nc, sampleRate:sr });
-  for (let c = 0; c < nc; c++) res.copyToChannel(dst[c].subarray(0, out), c);
+  const res = new AudioBuffer({ length:fin, numberOfChannels:nc, sampleRate:sr });
+  for (let c = 0; c < nc; c++) {
+    if (pt === 1) { res.copyToChannel(dst[c].subarray(0, fin), c); continue; }
+    const y = dst[c], z = new Float32Array(fin), lim = out - 1; // Catmull-Rom: lê y no ponto j × pt
+    for (let j = 0; j < fin; j++) {
+      const x = j * pt, i = Math.min(lim, x | 0), f = x - i, p0 = y[Math.max(0, i - 1)], p1 = y[i], p2 = y[Math.min(lim, i + 1)], p3 = y[Math.min(lim, i + 2)];
+      z[j] = p1 + .5 * f * (p2 - p0 + f * (2 * p0 - 5 * p1 + 4 * p2 - p3 + f * (3 * (p1 - p2) + p3 - p0)));
+    }
+    res.copyToChannel(z, c);
+  }
   STRETCH.set(A.id, { k:key, buf:res });
   return res;
 }
@@ -9878,12 +9918,15 @@ async function buildMix(sr = 48000, d = S.duration, sl = null, voice = false) {
     const t0 = A.start, t1 = Math.min(A.end ?? S.duration, d); if (t1 <= t0 + .01) continue;
     const dst = audFade(off, A, t0, t1, riseOut(off, A)); // subida (riseOut) e, por cima, entra/sai suave (afIn/afOut) por cima de tudo: vale com repetição, pausas e cortes secos
     let buf = null; try { buf = await musicBuffer(A.aud); } catch (e) {} if (!buf) continue;
-    const vo = voiceChain(off, A, dst, buf, A.vol ?? 1); // aprimorar a voz (vEnh): nível, equalização e compressor
+    const vo0 = voiceChain(off, A, dst, buf, A.vol ?? 1); // aprimorar a voz (vEnh): nível, equalização e compressor
+    const vo = voice ? vo0 : vfxChain(off, A, vo0); // estilo da voz (vFx): filtros antes do Melhorar a voz; a legenda ouve sem
     if (A.vDen) { const dn = await denoised(A.aud, buf, A.vDen); if (dn) buf = dn; } // tirar ruído (vDen): o arquivo limpo, pronto uma vez
+    if (A.vEcho) { const de = await dereverbed(A.aud, buf, A.vDen, A.vEcho); if (de) buf = de; } // tirar eco (vEcho), depois do ruído
     const { a, sp } = vidCut(A), b = Math.min(vidCut(A).b, buf.duration); if (b - a < .02) continue;
-    // com velocidade: o trecho [a, b] já esticado/encolhido (vidStretch); bt = segundo do vídeo → segundo nesse buffer
+    // com velocidade ou tom: o trecho [a, b] já esticado/encolhido (vidStretch); bt = segundo do vídeo → segundo nesse buffer
+    const pt = voice ? 1 : (vfxOf(A)?.p || 1);
     let bt = x => x;
-    if (sp !== 1) { const sb = vidStretch(A, buf, a, b, sp); if (!sb) continue; buf = sb; bt = x => (x - a) / sp; }
+    if (sp !== 1 || pt !== 1) { const sb = vidStretch(A, buf, a, b, sp, pt); if (!sb) continue; buf = sb; bt = x => (x - a) / sp; }
     const P = vidPlan(A), len = (b - a) / sp;
     if (P.ps.length) { // com pausas ou cortes secos: um pedaço por trecho que toca, silêncio nas pausas, repetindo a passada como o vídeo
       const v = A.vol ?? 1, once = t1 - t0 <= P.cyc + .01;
@@ -9908,14 +9951,16 @@ async function buildMix(sr = 48000, d = S.duration, sl = null, voice = false) {
     // arquivo, e os dois cruzam na janela (sem resto no arquivo, começa/acaba onde dá)
     const XV = !loop && V && xfPairs(), xi = XV && XV.n && XV.inn.get(V.id), xo = XV && XV.n && XV.out.get(V.id);
     const pre = xi ? Math.max(0, t0 - xi.t0) : 0, post = xo ? Math.max(0, Math.min(d, xo.t1) - stop) : 0;
-    let st = t0 - pre, o0 = sp === 1 ? bt(a) - pre : bt(a); if (o0 < 0) { st -= o0; o0 = 0; } st = Math.max(0, st);
+    let st = t0 - pre, o0 = sp === 1 && pt === 1 ? bt(a) - pre : bt(a); if (o0 < 0) { st -= o0; o0 = 0; } st = Math.max(0, st);
     const en = Math.min(d, stop + post), up = pre ? t0 + pre : st + .01, dn = post ? Math.max(up, stop - post) : en - .01;
     // rampas de 10 ms nas pontas: sem estalo no corte
     g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(v, up); g.gain.setValueAtTime(v, Math.max(up, dn)); g.gain.linearRampToValueAtTime(0, en);
     s.connect(g); g.connect(vo); s.start(st, o0); s.stop(en);
   }
   if (!voice) await sfxMix(off, d, sfxLayers(sl)); // efeitos sonoros (camadas sfx; no carrossel, só os do slide)
-  return off.startRendering();
+  const res = await off.startRendering();
+  limitBuf(res); // nada passa de −1 dBFS: volume alto sem estourar
+  return res;
 }
 /* entra e sai suave (pedido do usuário: o corte do som não ficar seco). afIn/afOut = segundos no começo/fim da barra da camada,
    cada um no máximo metade dela. Sem fade, o som vai direto (sem nó a mais) */
@@ -10045,6 +10090,103 @@ function voiceChain(off, A, out, buf, v) {
   for (let i = 0; i < chain.length - 1; i++) chain[i].connect(chain[i + 1]);
   lim.connect(out); return inp;
 }
+/* estilo da voz (pedido do usuário: presets para mexer na voz, "principalmente deixar grave"): L.vFx = chave de VFX nas camadas
+   de Áudio. p = tom (0,89 = ~2 semitons abaixo; o tempo não muda: vidStretch estica com WSOLA e lê de volta no tom novo, como um
+   pitch shift; os formantes descem junto, por isso soa como uma voz maior), eq = filtros na mistura [tipo, Hz, dB, Q].
+   A legenda (buildMix com voice) ouve a voz sem o estilo. Peso: com tom, uma cópia do trecho na memória (~23 MB por minuto),
+   refeita só quando arquivo, corte, velocidade ou estilo mudam (~0,15 s por minuto) */
+const VFX = {
+  deep:{ name:'Grave', tip:'Voz mais grave, uns 2 tons abaixo, com mais corpo', p:.89, eq:[['lowshelf', 160, 3], ['peaking', 2800, -1, 1]] },
+  deeper:{ name:'Bem grave', tip:'Bem mais grave, uns 4 tons abaixo', p:.79, eq:[['lowshelf', 140, 4], ['peaking', 3000, -2, 1]] },
+  radio:{ name:'Locutor', tip:'Mesmo tom, voz encorpada e na frente, como locutor de rádio', p:1, eq:[['highpass', 70, null, .7], ['lowshelf', 140, 5], ['peaking', 400, -2, 1.2], ['peaking', 4200, 3, .9]] },
+  high:{ name:'Aguda', tip:'Voz mais aguda, uns 2 tons acima', p:1.12, eq:[['lowshelf', 200, -2]] },
+  phone:{ name:'Telefone', tip:'Som de ligação: só os médios', p:1, eq:[['highpass', 380, null, .9], ['highpass', 380, null, .9], ['lowpass', 3300, null, .9], ['lowpass', 3300, null, .9], ['peaking', 1500, 4, 1]] },
+};
+const vfxOf = A => (A && VFX[A.vFx]) || null;
+function vfxChain(off, A, out) {
+  const F = vfxOf(A); if (!F || !F.eq.length) return out;
+  const ns = F.eq.map(([type, f, gain, Q]) => { const b = off.createBiquadFilter(); b.type = type; b.frequency.value = f; if (gain != null) b.gain.value = gain; if (Q != null) b.Q.value = Q; return b; });
+  for (let i = 0; i < ns.length - 1; i++) ns[i].connect(ns[i + 1]);
+  ns[ns.length - 1].connect(out); return ns[0];
+}
+/* tirar eco (pedido do usuário): L.vEcho = 1 Leve, 2 Médio, 3 Forte (ECHO_LV). Redução da reverberação tardia (Lebart/Habets):
+   a cauda da sala é estimada a cada faixa de frequência como a potência de 53 ms antes, atenuada pelo tempo de decaimento da
+   sala (t60, 60 dB em t60 s), e tirada com o mesmo ganho "decision-directed" do Tirar ruído (sem chiado de "água"), suavizado
+   entre faixas, com piso. Mesmo STFT do denoiseBuf; estéreo com o mesmo ganho nos dois canais. O arquivo é limpo uma vez
+   (DEECHO, pelo arquivo + ruído + força). Peso igual ao Tirar ruído: ~0,5 s por minuto na 1ª vez e uma cópia do som (~23 MB
+   por minuto). Tira a cauda (sala vazia, banheiro); o eco que chega junto com a voz (sala muito pequena) quase não muda */
+const ECHO_LV = { 1:{ name:'Leve', t60:.4, b:1, fl:-8 }, 2:{ name:'Médio', t60:.6, b:1.3, fl:-12 }, 3:{ name:'Forte', t60:.9, b:1.7, fl:-18 } };
+const DEECHO = new Map(); // `${mídia}|${ruído}|${força}` → Promise<AudioBuffer>
+function dereverbed(id, buf, den, lv) {
+  for (const k of DEECHO.keys()) { const [m, d, l] = k.split('|'); if (!S.layers.some(o => o.type === 'audio' && o.aud === m && String(o.vDen || 0) === d && String(o.vEcho) === l)) DEECHO.delete(k); }
+  const key = id + '|' + (den || 0) + '|' + lv;
+  if (!DEECHO.has(key)) DEECHO.set(key, dereverbBuf(buf, ECHO_LV[lv] || ECHO_LV[2]).catch(e => { console.warn('eco', e); DEECHO.delete(key); return null; }));
+  return DEECHO.get(key);
+}
+async function dereverbBuf(buf, P) {
+  const N = 1024, H = N / 2, B = N / 2 + 1, len = buf.length, nc = buf.numberOfChannels, F = Math.ceil(len / H) + 1, sr = buf.sampleRate;
+  const Nd = Math.max(1, Math.round(.053 * sr / H)), dec = Math.pow(10, -6 * Nd * H / sr / P.t60) * P.b, floor = Math.pow(10, P.fl / 20);
+  const win = new Float32Array(N); for (let i = 0; i < N; i++) win[i] = Math.sin(Math.PI * (i + .5) / N);
+  const chs = []; for (let c = 0; c < nc; c++) chs.push(buf.getChannelData(c));
+  const out = chs.map(() => new Float32Array(len)), re = new Float64Array(N), im = new Float64Array(N), Pw = new Float64Array(B);
+  const at = f => f * H - H;
+  for (let c0 = 0; c0 < nc; c0 += 2) {
+    const L = chs[c0], R = chs[c0 + 1] || null, oL = out[c0], oR = R ? out[c0 + 1] : null;
+    const ring = Array.from({ length:Nd + 1 }, () => new Float64Array(B)), Ps = new Float64Array(B), prevS = new Float64Array(B), G = new Float64Array(B), Gs = new Float64Array(N);
+    for (let f = 0; f < F; f++) {
+      const o = at(f);
+      for (let i = 0; i < N; i++) { const j = o + i, ok = j >= 0 && j < len; re[i] = ok ? L[j] * win[i] : 0; im[i] = ok && R ? R[j] * win[i] : 0; }
+      fft(re, im, false);
+      for (let k = 0; k < B; k++) {
+        const m = (N - k) % N, zr = re[k], zi = im[k], mr = re[m], mi = im[m], two = R ? 4 : 2;
+        const xr = R ? zr + mr + zi + mi : zr + mr, xi = R ? zi - mi - zr + mr : zi - mi;
+        Pw[k] = (xr * xr + xi * xi) / (two * two);
+      }
+      const old = ring[f % (Nd + 1)]; // a potência (suavizada) de Nd quadros antes
+      for (let k = 0; k < B; k++) {
+        const Pl = Math.max(1e-12, dec * old[k]), g = Pw[k] / Pl, xi = .9 * prevS[k] / Pl + .1 * Math.max(g - 1, 0);
+        G[k] = xi / (1 + xi);
+      }
+      for (let k = 0; k < B; k++) {
+        const v = Math.max(floor, .25 * G[Math.max(0, k - 1)] + .5 * G[k] + .25 * G[Math.min(B - 1, k + 1)]);
+        Gs[k] = v; if (k && k < N / 2) Gs[N - k] = v; prevS[k] = v * v * Pw[k];
+        Ps[k] = .6 * Ps[k] + .4 * Pw[k]; old[k] = Ps[k]; // vira o "antes" daqui a Nd quadros
+      }
+      for (let i = 0; i < N; i++) { re[i] *= Gs[i]; im[i] *= Gs[i]; }
+      fft(re, im, true);
+      for (let i = 0; i < N; i++) { const j = o + i; if (j < 0 || j >= len) continue; oL[j] += re[i] * win[i]; if (oR) oR[j] += im[i] * win[i]; }
+      if (f % 1500 === 1499) await sleep(0);
+    }
+  }
+  const res = new AudioBuffer({ length:len, numberOfChannels:nc, sampleRate:sr });
+  out.forEach((d, c) => res.copyToChannel(d, c));
+  return res;
+}
+/* limitador no fim da mistura (pedido do usuário: "aumentar ainda mais sem distorcer"): só age onde a soma passaria de −1 dBFS
+   (LIM_CEIL); no resto o som sai igual. Ganho que já chega abaixo antes do pico (olha 5 ms à frente: mínimo por blocos de 5 ms,
+   este + o seguinte, depois média de 5 ms, então o ganho nunca passa do que o pico pede) e volta devagar (120 ms), sem o
+   chiado de corte. Por isso o Volume vai até VOL_MAX (400%) e música + voz + efeitos somados não estouram. Prévia, legenda e
+   MP4 iguais (está no buildMix). Peso: nada se nada passa do teto; senão ~2 passadas no som (10 min ≈ 0,3 s) */
+const LIM_CEIL = .891;
+function limitBuf(buf, ceil = LIM_CEIL) {
+  const nc = buf.numberOfChannels, n = buf.length, ch = []; for (let c = 0; c < nc; c++) ch.push(buf.getChannelData(c));
+  const L = Math.max(1, Math.round(buf.sampleRate * .005)), nb = Math.ceil(n / L) + 1, bmin = new Float32Array(nb).fill(1);
+  let over = false;
+  for (let i = 0; i < n; i++) {
+    let m = 0; for (let c = 0; c < nc; c++) { const v = Math.abs(ch[c][i]); if (v > m) m = v; }
+    if (m > ceil) { over = true; const g = ceil / m, b = (i / L) | 0; if (g < bmin[b]) bmin[b] = g; }
+  }
+  if (!over) return 0;
+  const hAt = k => { const b = (k / L) | 0; return Math.min(bmin[b], bmin[b + 1]); }; // mínimo de uma janela que cobre [k, k + L)
+  const rel = 1 - Math.exp(-1 / (buf.sampleRate * .12));
+  let s = 0, env = 1, most = 1;
+  for (let i = 0; i < n; i++) {
+    s += hAt(i); if (i >= L) s -= hAt(i - L);
+    env = Math.min(s / Math.min(i + 1, L), env + (1 - env) * rel); if (env < most) most = env;
+    if (env < 1) for (let c = 0; c < nc; c++) ch[c][i] *= env;
+  }
+  return 1 - most; // quanto chegou a baixar (para teste)
+}
 async function pickAudio(sr) {
   if (!('AudioEncoder' in window)) return null;
   for (const [codec, mux] of [['mp4a.40.2', 'aac'], ['opus', 'opus']]) {
@@ -10073,7 +10215,7 @@ async function encodeAudio(buf, pick) {
 const AUD = { ctx:null, src:null, buf:null, sig:'', chk:0, building:false, c0:0, t0:0 };
 function audioSig() {
   const A = S.audio;
-  return JSON.stringify([S.duration, A ? [A.id, A.vol, A.from, riseOf()] : 0, sfxSigAll(), audLayers().map(l => [l.aud, l.start, l.end, l.vIn, l.vOut, l.vol, l.afIn, l.afOut, l.vPause, l.vSkip, l.vSpeed, riseOf(l), l.vEnh, l.vDen]), S.layers.filter(l => l.xin).map(l => [l.id, l.xin, l.start, l.visible])]);
+  return JSON.stringify([S.duration, A ? [A.id, A.vol, A.from, riseOf()] : 0, sfxSigAll(), audLayers().map(l => [l.aud, l.start, l.end, l.vIn, l.vOut, l.vol, l.afIn, l.afOut, l.vPause, l.vSkip, l.vSpeed, riseOf(l), l.vEnh, l.vDen, l.vEcho, l.vFx]), S.layers.filter(l => l.xin).map(l => [l.id, l.xin, l.start, l.visible])]);
 }
 async function rebuildMix(sig) {
   AUD.building = true;
@@ -10176,8 +10318,9 @@ async function addAudioFile(f) {
 // o som de um vídeo: a camada que segue ele (ou, sem sync, a que usa o mesmo arquivo)
 function soundsOf(V) { const ls = S.layers.filter(a => linkOf(a) === V); return ls.length ? ls : S.layers.filter(a => a.type === 'audio' && a.aud === V.video); }
 /* volume e fade de várias camadas de som de uma vez (a camada de Áudio escolhida, ou o som dos vídeos escolhidos). Volume até
-   VOL_MAX: acima de 100% aumenta, e um som que já é alto pode distorcer */
-const VOL_MAX = 2;
+   VOL_MAX (400%): o limitador no fim da mistura (limitBuf) segura os picos, então aumentar não estoura; muito acima de 200% num
+   som que já é alto a voz começa a soar apertada (o limitador trabalha mais) */
+const VOL_MAX = 4;
 function soundFields(As) {
   const A = As[0], put = k => v => { for (const o of As) { if (k === 'vol' || v >= .01) o[k] = +(+v).toFixed(2); else delete o[k]; } };
   const sec = v => v >= .01 ? fmtSec(v) : '0,0s';
@@ -10185,9 +10328,12 @@ function soundFields(As) {
     rangeF(A, 'afIn', 'Entra suave', 0, 5, .05, sec, { get:() => A.afIn || 0, put:put('afIn'), cap:60 }),
     rangeF(A, 'afOut', 'Sai suave', 0, 5, .05, sec, { get:() => A.afOut || 0, put:put('afOut'), cap:60 }), voiceFields(As)];
 }
-// "Aprimorar a voz": duas coisas que ligam separadas (vEnh, vDen), para todos os sons escolhidos
+// "Aprimorar a voz": coisas que ligam separadas (vEnh, vDen, vEcho) + o estilo da voz (vFx), para todos os sons escolhidos
 function voiceFields(As) {
-  const A = As[0], set = (k, v) => { pushUndo(); for (const o of As) if (v) o[k] = v; else delete o[k]; changed(); renderProps(); if (k === 'vDen' && v) denoisePrep(As); };
+  const A = As[0], set = (k, v) => { pushUndo(); for (const o of As) if (v) o[k] = v; else delete o[k]; changed(); renderProps(); if ((k === 'vDen' || k === 'vEcho') && v) denoisePrep(As); };
+  // estilo da voz: chips (Natural + VFX); escolher já deixa a agulha onde estava, nada toca sozinho
+  const fxRow = field('Estilo da voz', h('div', { class:'chips voice-fx' }, [['', 'Natural', 'A voz como foi gravada'], ...Object.entries(VFX).map(([k, o]) => [k, o.name, o.tip])].map(([k, t, tip]) =>
+    h('button', { type:'button', class:'chip', title:tip, 'aria-pressed':String((A.vFx || '') === k), onclick:() => { if ((A.vFx || '') !== k) set('vFx', k); } }, [h('span', { text:t })]))));
   const chk = (k, label, title, on) => {
     const id = fid(A, k), inp = h('input', { type:'checkbox', id, checked:!!A[k] });
     inp.addEventListener('change', () => set(k, inp.checked ? on : 0));
@@ -10197,19 +10343,27 @@ function voiceFields(As) {
   const force = (k, L, tips) => { if (!A[k]) return null; const f = modeF('Força', Object.entries(L).map(([n, m], i) => [+n, m.name, tips[i]]), A[k], v => set(k, v)); f.classList.add('stack'); return f; };
   const ev = force('vEnh', ENH_LV, ['Só um toque: a voz fica natural', 'O ponto certo para a maioria', 'Voz bem na frente, como em rádio; pode soar mais comprimida']);
   const lv = force('vDen', DEN_LV, ['Tira pouco, a voz fica intacta', 'O ponto certo para a maioria', 'Tira mais; a voz pode ficar um pouco abafada']);
+  const ec = force('vEcho', ECHO_LV, ['Sala pequena: tira só o finzinho do eco', 'O ponto certo para a maioria', 'Sala grande ou vazia; a voz pode ficar mais seca']);
   return h('div', { class:'sil-card voice-card' }, [
     h('div', { class:'sil-head', text:'Aprimorar a voz' }),
+    fxRow,
     chk('vEnh', 'Melhorar a voz', 'Volume da fala igualado, menos grave embolado, mais presença e um compressor suave', 2), ev,
     chk('vDen', 'Tirar ruído', 'Tira o ruído constante do fundo: ventilador, chiado, ar-condicionado', 2), lv,
-    h('p', { class:'hint', text:'Toca na prévia e sai no MP4. Tirar ruído limpa o som uma vez (alguns segundos em som longo) e só tira o ruído constante.' })].filter(Boolean));
+    chk('vEcho', 'Tirar eco', 'Tira a reverberação da sala: o eco que fica depois de cada palavra', 2), ec,
+    h('p', { class:'hint', text:'Toca na prévia e sai no MP4. Tirar ruído e Tirar eco limpam o som uma vez (alguns segundos em som longo).' })].filter(Boolean));
 }
 // limpa já ao ligar, para o primeiro play não esperar calado
 async function denoisePrep(As) {
-  const ids = [...new Set(As.filter(o => o.vDen).map(o => o.aud + '|' + o.vDen))];
-  if (!ids.length) return;
-  toast('Tirando o ruído…', 60000);
-  for (const k of ids) { const [m, l] = k.split('|'); let b = null; try { b = await musicBuffer(m); } catch (e) {} if (b) await denoised(m, b, +l); }
-  toast('Ruído tirado. Toque para ouvir (espaço).', 3000);
+  const jobs = [...new Map(As.filter(o => o.vDen || o.vEcho).map(o => [o.aud + '|' + (o.vDen || 0) + '|' + (o.vEcho || 0), o])).values()];
+  if (!jobs.length) return;
+  const what = jobs.some(o => o.vEcho) ? (jobs.some(o => o.vDen) ? 'o ruído e o eco' : 'o eco') : 'o ruído';
+  toast(`Tirando ${what}…`, 60000);
+  for (const o of jobs) {
+    let b = null; try { b = await musicBuffer(o.aud); } catch (e) {} if (!b) continue;
+    if (o.vDen) b = (await denoised(o.aud, b, o.vDen)) || b;
+    if (o.vEcho) await dereverbed(o.aud, b, o.vDen, o.vEcho);
+  }
+  toast('Pronto. Toque para ouvir (espaço).', 3000);
 }
 // volume e fade do som de vários vídeos de uma vez (o primeiro com som manda no valor mostrado)
 function vidSoundAll(vs) { const As = vs.flatMap(soundsOf); return As.length ? soundFields(As) : []; }
@@ -13710,7 +13864,7 @@ function groupStyleSecs(gid) {
   return [h('section', { class:'sec' }, [fixH('Aparência'),
     h('p', { class:'hint', text:F ? 'Vale para o conjunto inteiro, sem mexer nos itens. Cada item pode ter a própria sombra por dentro.'
       : 'Vale para o conjunto inteiro, sem mexer nos itens. Para ter fundo, cantos e contorno (caixa, botão, card), ligue o Layout automático: o grupo vira um frame.' }),
-    ...apFields(G, F ? cornersF(G, px) : []), ...frameStyleSecs(gid), ...effectRows(G), ...exportSec()])];
+    ...apFields(G, F ? cornersF(G, px) : []), ...selColorSec(), ...frameStyleSecs(gid), ...effectRows(G), ...exportSec()])];
 }
 // Frame (grupo com layout automático) com preenchimento, cantos e contorno, como no Figma (pedido do usuário): é o jeito de fazer caixa,
 // etiqueta, card ou botão com espaço interno fixo atrás de qualquer conteúdo, que cresce junto com o texto. Desenho em paintFrame
@@ -14020,6 +14174,30 @@ function layoutSec() {
   const fs = sizeFieldsOf(L); if (!fs.length) return null;
   return h('section', { class:'sec' }, [fixH('Layout'), ...fs]);
 }
+/* Cor de uma seleção misturada ou do grupo inteiro (pedido do usuário: texto + SVG escolhidos, os dois mudam de cor): uma
+   linha só pinta o que cada um tem de "cor": texto e botão sem fundo = a letra, botão = o fundo, logo/SVG = pintar de uma cor,
+   forma = preenchimento (sem ele, o contorno). Foto e vídeo ficam de fora (a não ser a imagem que já está pintada). */
+function paintOf(o) {
+  if (o.type === 'text') return { get:() => o.color, set:c => { o.color = c; if (o.runs) for (const r of o.runs) delete r.c; } };
+  if (o.type === 'cta') { const k = noCol(o.bg || '#ffffff') ? 'color' : 'bg'; return { get:() => o[k], set:c => { o[k] = c; } }; }
+  if (o.type === 'logo' || (o.type === 'image' && !o.video && o.tint)) return { get:() => o.tint ? o.tintColor : null, set:c => { o.tint = true; o.tintColor = c; } };
+  if (o.type === 'shape') {
+    if (shFilled(o)) return { get:() => o.mode === 'solid' ? o.c1 : null, set:c => { o.mode = 'solid'; o.c1 = c; } };
+    return { get:() => skC(o), set:c => { o.strokeColor = c; if (o.kind === 'line') o.c1 = c; } };
+  }
+  return null;
+}
+function selColorSec() {
+  const ls = pickedLayers().filter(o => !o.locked), ps = ls.map(paintOf).filter(Boolean);
+  if (ps.length < 2) return [];
+  const cols = ps.map(p => p.get()), first = cols.find(Boolean) || S.brand.colors[1];
+  let cur = first;
+  const V = { id:'selcor', get color() { return cur; }, set color(c) { cur = c; for (const p of ps) p.set(c); } };
+  const row = colorF(V, 'color', 'Cor dos elementos'); row.classList.add('cont');
+  const mixed = cols.some(c => String(c).toLowerCase() !== String(first).toLowerCase());
+  return [fixH('Cor dos elementos'), row,
+    mixed ? h('p', { class:'hint', text:'Hoje têm cores diferentes: escolher uma pinta todos.' }) : null].filter(Boolean);
+}
 function styleProps(L) {
   const sec = h('section', { class:'sec' }), put = (...xs) => sec.append(...xs.filter(Boolean));
   const px = v => Math.round(v) + 'px';
@@ -14031,7 +14209,7 @@ function styleProps(L) {
     put(...videoSelFields());
     put(fixH('Aparência'),
       h('p', { class:'hint', text:`${peersAny(L).length} elementos de tipos diferentes: aqui ficam só as opções em comum. Escolha um tipo só para ver as demais.` }),
-      ...apFields(L), ...effectRows(L), ...exportSec());
+      ...apFields(L), ...selColorSec(), ...effectRows(L), ...exportSec());
     return sec;
   }
   // ordem do Figma (Posição e Layout ficam em cima, em renderProps): Aparência → Tipografia → conteúdo do tipo → Preenchimento → Contorno → Efeitos → Exportar
@@ -15601,8 +15779,9 @@ function mediaFields(L) {
       h('button', { type:'button', 'aria-pressed':String(!!L[k]), html:ICONS[k], title:tip, 'aria-label':tip, onclick:() => { pushUndo(); const on = !L[k]; for (const o of peersOf(L)) { if (on) o[k] = true; else delete o[k]; } changed({ layers:true }); renderProps(); } })))),
     field('Moldura', segPick(L, 'device', Object.entries(DEVICES), (v, o) => {
       if (v === 'phone') { o.mask = 'rect'; o.mh = +(o.size * 2.05).toFixed(4); o.radius = Math.round(o.size * SU * .12); o.zoom = 1; o.ix = 0; o.iy = 0; }
-      if (v === 'browser') { o.mask = 'rect'; if (o.mh == null) { const G = blockGeom(o); o.mh = +((G ? G.h / SU : o.size * .62)).toFixed(4); } o.radius = 0; }
+      if (v === 'browser' || v === 'stamp') { if (o.mask !== 'rect' && o.mask !== 'circle' || v === 'browser') o.mask = 'rect'; if (o.mh == null) { const G = blockGeom(o); o.mh = +((G ? G.h / SU : o.size * .62)).toFixed(4); } o.radius = 0; }
     }, () => seekLayer(L)), null, true),
+    ...stampFields(L),
     L.device === 'phone' ? h('p', { class:'hint', text:'Print comprido de app ou site: use "Rolar a tela" em Movimento dentro da imagem, na aba Animação.' }) : null];
 }
 

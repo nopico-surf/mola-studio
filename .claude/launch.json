@@ -330,6 +330,17 @@
         "3251"
       ],
       "port": 3251
+    },
+    {
+      "name": "mola-selo",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "serve",
+        ".",
+        "-l",
+        "3263"
+      ],
+      "port": 3263
     }
   ]
 }
