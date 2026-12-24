@@ -178,7 +178,7 @@ function compNewFile() {
   if (FORMATS[f.format]) S.format = f.format;
   if (FPS_OPTS.includes(+f.fps)) S.fps = +f.fps;
   S.loop = f.loop !== false;
-  if (f.slides > 1) S.slides = Math.min(SLIDES_MAX, Math.round(f.slides)); else delete S.slides;
+  if (f.slides > 1) S.slides = Math.round(f.slides); else delete S.slides;
   S.margin = { on:!!m.on, top:n(m.top), right:n(m.right), bottom:n(m.bottom), left:n(m.left) };
   const d = clamp(+f.duration || 8, 2, 60); S.duration = d;
   for (const L of S.layers) L.end = d;
@@ -313,7 +313,7 @@ function openComps(id = 'title') {
   let sceneTitle = null;
   const drawScene = (x, L, t, cw, ch) => {
     const d = COMP_DEF[cur], fmt = d.type === 'file' ? L.format : S.format, F = FORMATS[fmt] || FORMATS['4x5'];
-    const n = d.type === 'file' ? clamp(Math.round(L.slides || 1), 1, SLIDES_MAX) : 1, gap = 24;
+    const n = d.type === 'file' ? Math.max(1, Math.round(L.slides || 1)) : 1, gap = 24;
     const k = Math.min(.86 * ch / F.h, (.92 * cw - gap * (n - 1)) / (F.w * n)), fw = F.w * k, fh = F.h * k;
     const ox0 = (cw - fw * n - gap * (n - 1)) / 2, oy = (ch - fh) / 2;
     const bgL = d.type === 'bg' ? L : mkComp('bg'), tt = t ?? 0;
@@ -536,7 +536,7 @@ function openComps(id = 'title') {
         segF(P, 'format', 'Formato', Object.keys(FORMATS).filter(f => f !== 'custom').map(f => [f, fmtLabel(f)])),
         rangeF(P, 'duration', 'Duração', 2, 60, .5, v => String(v).replace('.', ',') + ' s'),
         selectF(P, 'fps', 'FPS', FPS_OPTS.map(v => [v, v + ' quadros/s']), { num:true }),
-        rangeF(P, 'slides', 'Slides', 1, SLIDES_MAX, 1, v => v <= 1 ? 'Um' : v + '', { after:refresh }),
+        rangeF(P, 'slides', 'Slides', 1, 20, 1, v => v <= 1 ? 'Um' : v + '', { cap:Infinity, after:refresh }),
         checkF(P, 'loop', 'Repetir'));
     } else if (d.type === 'fx') {
       put(selectF(P, 'fx', 'Transição', Object.entries(FXS).map(([k, v]) => [k, v.label])),

@@ -340,8 +340,9 @@ function marginSides() {
    é a soma deles (FW). x vai de 0 a N em larguras de slide, então tamanhos (fração da largura) continuam sendo do slide e mudar
    o número de slides não mexe em nada. Os elementos podem atravessar de um slide para o outro (carrossel emendado); a margem,
    o alinhamento ao quadro e os layouts automáticos valem por slide; a exportação sai um arquivo por slide. */
-const SLIDES_MAX = 10;
-const slides = () => (S && S.slides > 1 ? Math.min(SLIDES_MAX, Math.round(S.slides)) : 1);
+// sem teto de slides (pedido do usuário). A exportação não põe o carrossel inteiro numa tela só: vai de SLIDE_BATCH em SLIDE_BATCH (slidesCv)
+const SLIDE_BATCH = 10;
+const slides = () => (S && S.slides > 1 ? Math.round(S.slides) : 1);
 function FW() { return W() * slides(); }
 const slideAt = px => clamp(Math.floor(px / W()), 0, slides() - 1); // slide de um ponto (px do quadro inteiro)
 const slideShift = (B, s) => (B && s ? { ...B, x0:B.x0 + s * W(), x1:B.x1 + s * W() } : B);
@@ -5068,9 +5069,49 @@ const XFS = {
     if (A) xfTint(a, '#fff', .85 * xfSm((u - .38) / .12)); else if (u < .6) xfTint(b, '#fff', .85 * (1 - (u - .5) / .1));
     const sh = amp * e;
     xfPut(c, src, 1, Z, 1 + .25 * e, (rand(1, st) - .5) * .05 * e, (rand(2, st) - .5) * 2 * sh, (rand(3, st) - .5) * 2 * sh); } },
+  // ---- telas divididas (pedido do usuário: "aquelas telas divididas", vídeo↔foto e vídeo↔vídeo) ----
+  // portas: o clipe que sai se parte ao meio e as metades abrem para os lados (ou para cima e baixo), mostrando o próximo atrás
+  doors:    { label:'Abrir ao meio', dur:.7, clip:true, dir:true, mix:(c, a, b, u, Z, k, x) => {
+    const e = xfIO(u); xfTint(b, '#000', .55 * (1 - e)); xfPut(c, b, clamp(e * 8), Z, 1.1 - .1 * e); xfHalves(c, a, Z, xfV(x)[0] !== 0, e); } },
+  // o inverso: o próximo chega em duas metades que se fecham por cima do que está na tela
+  doorsin:  { label:'Fechar ao meio', dur:.7, clip:true, dir:true, mix:(c, a, b, u, Z, k, x) => {
+    const e = xfIO(u); xfTint(a, '#000', .55 * e); xfPut(c, a, clamp((1 - e) * 8), Z, 1 - .06 * e); xfHalves(c, b, Z, xfV(x)[0] !== 0, 1 - e); } },
+  // tela dividida: duas metades correm em sentidos opostos (uma sobe, a outra desce) e trazem o próximo emendado atrás de cada uma
+  split2:   { label:'Tela dividida', dur:.7, clip:true, dir:true, mix:(c, a, b, u, Z, k, x) => xfStrips(c, a, b, Z, x, xfIO(u), 2) },
+  // o mesmo com 4 faixas, uma para cada lado, alternando
+  strips:   { label:'Faixas', dur:.8, clip:true, dir:true, mix:(c, a, b, u, Z, k, x) => xfStrips(c, a, b, Z, x, xfIO(u), 4) },
 };
+// recorta src num retângulo e desenha deslocado (dx, dy)
+function xfClipDraw(c, src, rx, ry, rw, rh, dx, dy) {
+  c.save(); c.beginPath(); c.rect(rx, ry, rw, rh); c.clip(); c.drawImage(src, dx, dy); c.restore();
+}
+// duas metades de src: k = quanto se afastaram do meio (0 junto, 1 fora da caixa); ax = true parte na vertical (separa para os lados)
+function xfHalves(c, src, Z, ax, k) {
+  if (k <= .0005) { xfPut(c, src); return; }
+  if (ax) {
+    const cut = Math.round(Z.x + Z.w / 2), wl = cut - Z.x, wr = Z.x + Z.w - cut;
+    xfClipDraw(c, src, Z.x - wl * k - 2, Z.y - 2, wl + 2, Z.h + 4, -wl * k, 0);
+    xfClipDraw(c, src, cut + wr * k, Z.y - 2, wr + 2, Z.h + 4, wr * k, 0);
+  } else {
+    const cut = Math.round(Z.y + Z.h / 2), ht = cut - Z.y, hb = Z.y + Z.h - cut;
+    xfClipDraw(c, src, Z.x - 2, Z.y - ht * k - 2, Z.w + 4, ht + 2, 0, -ht * k);
+    xfClipDraw(c, src, Z.x - 2, cut + hb * k, Z.w + 4, hb + 2, 0, hb * k);
+  }
+}
+// faixas que correm em sentidos opostos: dir l/r = faixas horizontais correndo para os lados; u/d = colunas subindo e descendo.
+// Cada faixa leva A e, emendado atrás, B (a faixa de cima do par vai no sentido da direção, a seguinte no contrário)
+function xfStrips(c, a, b, Z, x, e, n) {
+  const [vx, vy] = xfV(x), hz = vx !== 0, dirS = vx || vy, cross = hz ? Z.h : Z.w, c0 = hz ? Z.y : Z.x;
+  for (let i = 0; i < n; i++) {
+    const lo = i ? Math.round(c0 + cross * i / n) : c0 - 2, hi = i < n - 1 ? Math.round(c0 + cross * (i + 1) / n) : c0 + cross + 2;
+    const s = (i % 2 ? -1 : 1) * dirS, m = (hz ? Z.w : Z.h) * s;
+    const rx = hz ? Z.x - 2 : lo, ry = hz ? lo : Z.y - 2, rw = hz ? Z.w + 4 : hi - lo, rh = hz ? hi - lo : Z.h + 4;
+    xfClipDraw(c, a, rx, ry, rw, rh, hz ? m * e : 0, hz ? 0 : m * e);
+    xfClipDraw(c, b, rx, ry, rw, rh, hz ? m * (e - 1) : 0, hz ? 0 : m * (e - 1));
+  }
+}
 const XF_KEYS = ['dissolve', 'black', 'white', 'blur', 'push', 'slide', 'whip', 'zoom', 'zoomout', 'spin', 'wipe', 'circle', 'glitch',
-  'zblur', 'spinblur', 'flare', 'leak', 'burn', 'expo', 'rgb', 'shake'];
+  'zblur', 'spinblur', 'flare', 'leak', 'burn', 'expo', 'rgb', 'shake', 'split2', 'strips', 'doors', 'doorsin'];
 Object.assign(XFS, MPH); // Transformar: presets entre elementos (js/transformar.js, MPH_KEYS)
 // desenha a mistura de A e B no lugar do de cima (drawLayerFx)
 const XF_BUDGET = 4e6; // px de cada tela da transição no palco com zoom
@@ -5806,7 +5847,8 @@ function fitStage(lazy) {
   if (!S) return;
   const box = $('#stageBox'), z = RT.zoom || 1;
   const bw = Math.max(100, box.clientWidth - STAGE_PAD * 2), bh = Math.max(100, box.clientHeight - STAGE_PAD * 2);
-  const k = Math.min(bw / FW(), bh / H()) * z;
+  // carrossel muito comprido: o quadro não fica com menos de 40 px de altura (passa dos lados e rola), sem deformar
+  const k = Math.max(Math.min(bw / FW(), bh / H()) * z, 40 / H());
   const cw = Math.max(40, Math.floor(FW() * k)), ch = Math.max(40, Math.floor(H() * k));
   cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
   RT.fitK = Math.min(bw / FW(), bh / H()); RT.fitCw = cw;
@@ -5858,6 +5900,7 @@ function viewCovered() {
 function viewFull() {
   if (RT.zoomLow) return true; // afastando com a roda: o quadro inteiro, na resolução de caber na tela
   if (S.still) return false;
+  if (FW() * RS > 32000) return false; // carrossel muito comprido com zoom: o quadro inteiro nem caberia numa tela
   const cam = camAt(T); return cam.blur > .3 || cam.whip;
 }
 // faixa (px do canvas) perto dos lados do recorte em que "desfocar atrás" sai errado: o alcance do desfoque (backBlur lê o que
@@ -5925,7 +5968,7 @@ new ResizeObserver(() => fitStage(true)).observe($('#stageBox')); // janela ou p
 // zoom mantendo o ponto sob o cursor (ou o centro da área visível) no mesmo lugar
 // lazy: gesto contínuo (roda, pinça), ver fitStage
 function setZoom(z, cx, cy, lazy) {
-  z = clamp(z, ZMIN, ZMAX); if (Math.abs(z - 1) < .02) z = 1;
+  z = clamp(z, ZMIN, ZMAX * Math.max(1, slides() / 3)); if (Math.abs(z - 1) < .02) z = 1;
   const sc = $('#stageScroll'), r = cv.getBoundingClientRect(), b = sc.getBoundingClientRect();
   if (cx == null) { cx = b.left + sc.clientWidth / 2; cy = b.top + sc.clientHeight / 2; }
   const u = (cx - r.left) / (r.width || 1), v = (cy - r.top) / (r.height || 1);
@@ -6060,7 +6103,10 @@ function drawOverlays() {
     const px = 1 / OS * dpr, cur = curSlide(); ctx.save();
     ctx.font = `600 ${11 * px}px Inter, system-ui, sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
     // com durações diferentes (ou imagens), cada um diz o que é: "Slide 2 · imagem", "Slide 1 · 6,0s" (slideLabel)
-    if (!RT.clean) for (let s = 0; s < slides(); s++) { ctx.fillStyle = s === cur ? uiC('sel') : 'rgba(255,255,255,.5)'; ctx.fillText(slideLabel(s), s * W() + 2 * px, -6 * px); }
+    if (!RT.clean) for (let s = 0; s < slides(); s++) { // o nome não passa da largura do slide (muitos slides = slides estreitos)
+      ctx.save(); ctx.beginPath(); ctx.rect(s * W(), -20 * px, W(), 20 * px); ctx.clip();
+      ctx.fillStyle = s === cur ? uiC('sel') : 'rgba(255,255,255,.5)'; ctx.fillText(slideLabel(s), s * W() + 2 * px, -6 * px); ctx.restore();
+    }
     // slide selecionado pelo nome: contorno da seleção em volta dele (some ao escolher um elemento)
     const sl = selL(), sp = RT.slidePick;
     if (sp != null && sp < slides() && (!sl || sl.type === 'bg')) { ctx.lineWidth = 2 * px; ctx.strokeStyle = uiC('sel'); ctx.strokeRect(sp * W(), 0, W(), H()); }
@@ -6355,7 +6401,7 @@ function renameSlide(s) {
     if (done) return; done = true; inp.remove();
     const v = inp.value.trim(); if (!ok || v === cur) return;
     pushUndo();
-    const a = (S.snames || []).slice(0, SLIDES_MAX); a[s] = v || null;
+    const a = (S.snames || []).slice(); a[s] = v || null;
     while (a.length && !a[a.length - 1]) a.pop();
     if (a.length) S.snames = a.map(x => x || null); else delete S.snames;
     updDur(true); needs = true; changed();
@@ -8736,7 +8782,7 @@ async function encodeWebCodecs(canvas, ctx, w, hh, Ns, prog, mixes, sl = [0]) {
   const mix0 = mixes.find(Boolean), apick = mix0 ? await pickAudio(mix0.sampleRate) : null, aenc = new Map();
   if (apick) for (const mx of mixes) if (mx && !aenc.has(mx)) { try { aenc.set(mx, await encodeAudio(mx, apick)); } catch (e) { console.warn('áudio falhou', e); aenc.set(mx, null); } }
   let anySound = false;
-  const cut = canvas.width > w; // o quadro tem mais de um slide
+  const cut = canvas.width > w, x0 = canvas._x || 0; // cut = a tela tem mais de um slide; x0 = onde ela começa no quadro
   const outs = sl.map((s, k) => {
     const mix = mixes[k], achunks = (mix && aenc.get(mix)) || null; if (achunks) anySound = true;
     // o MP4 vai virando Blob aos pedaços (blobSink, js/trecho.js): um vídeo de 10 min não fica inteiro na memória. O moov continua no
@@ -8760,7 +8806,7 @@ async function encodeWebCodecs(canvas, ctx, w, hh, Ns, prog, mixes, sl = [0]) {
     renderExportFrame(ctx, t);
     for (const o of outs) {
       if (i >= o.N) continue; // este slide já terminou
-      if (o.cv) o.cv.getContext('2d').drawImage(canvas, o.s * w, 0, w, hh, 0, 0, w, hh);
+      if (o.cv) o.cv.getContext('2d').drawImage(canvas, o.s * w - x0, 0, w, hh, 0, 0, w, hh);
       const vf = new VideoFrame(o.cv || canvas, { timestamp:Math.round(i * 1e6 / fps()), duration:Math.round(1e6 / fps()) });
       o.enc.encode(vf, { keyFrame:i % (fps() * 2) === 0 }); vf.close();
     }
@@ -8789,11 +8835,37 @@ async function encodeRecorder(canvas, ctx, prog) {
   return { blob:new Blob(chunks, { type:mime.split(';')[0] }), ext, codec:ext === 'mp4' ? 'H.264 (tempo real)' : 'WebM (tempo real)' };
 }
 // os vídeos do jeito que S está agora (formato e variação já aplicados). sl = slides de vídeo que saem (carrossel); cada um com a sua duração
+// os slides de sl em grupos que cabem numa tela e nos codificadores (SLIDE_BATCH slides de vão)
+function slideBatches(sl) {
+  const out = [];
+  for (const s of sl) { const g = out[out.length - 1]; if (g && s - g[0] < SLIDE_BATCH) g.push(s); else out.push([s]); }
+  return out;
+}
+// tela de exportação dos slides a..b. Até SLIDE_BATCH slides = o quadro inteiro; acima, só o pedaço e um vizinho de cada lado
+// (desfocar atrás e câmera leem o que está em volta). _x = onde a tela começa no quadro
+function slidesCv(a, b) {
+  const n = slides();
+  if (n <= SLIDE_BATCH) { a = 0; b = n - 1; } else { a = Math.max(0, a - 1); b = Math.min(n - 1, b + 1); }
+  const c = softCv((b - a + 1) * W(), H()); // em software: curvas exatas (ver softCv)
+  if (b - a + 1 < n) c._vo = { x:a * W(), y:0, fw:FW(), fh:H() };
+  c._x = a * W();
+  return c;
+}
 async function renderVideo(prog, sl = [0]) {
+  const groups = slideBatches(sl), blobs = [];
+  let res = null, done = 0;
+  for (const g of groups) {
+    res = await renderVideoGroup(p => prog((done + p * g.length) / sl.length), g);
+    if (!res || res === 'cancel') return res;
+    blobs.push(...(res.blobs || [res.blob])); done += g.length;
+  }
+  return groups.length > 1 ? { ...res, blob:blobs[0], blobs } : res;
+}
+async function renderVideoGroup(prog, sl) {
   const w = W(), hh = H(), n = slides();
   const Ns = sl.map(s => Math.max(1, Math.round(slideDur(s) * fps())));
   await document.fonts.ready; await videosReady();
-  const canvas = softCv(w * n, hh); // em software: curvas exatas (ver softCv)
+  const canvas = slidesCv(sl[0], sl[sl.length - 1]);
   const ctx = canvas.getContext('2d');
   // trilha: uma mistura por duração (o fade de saída cai no fim de cada slide)
   const mixes = sl.map(() => null);
@@ -8828,15 +8900,19 @@ async function renderVideo(prog, sl = [0]) {
 // as imagens (PNG) dos slides sl, em repouso, do jeito que S está agora. Devolve [[blob, slide], ...] (null se falhar)
 async function renderStills(sl) {
   await document.fonts.ready; await videosReady(); await seekVideos(0);
-  const n = slides(), c = softCv(FW(), H());
-  renderFrame(c.getContext('2d'), 0, 1, true);
+  const n = slides();
+  let c = n > 1 ? null : slidesCv(0, 0);
+  if (c) renderFrame(c.getContext('2d'), 0, 1, true);
   const one = n > 1 ? document.createElement('canvas') : c, out = [];
   if (n > 1) { one.width = W(); one.height = H(); }
-  for (const s of sl) {
-    if (n > 1) { const x = one.getContext('2d'); x.clearRect(0, 0, one.width, one.height); x.drawImage(c, s * W(), 0, W(), H(), 0, 0, W(), H()); }
-    const blob = await new Promise(r => one.toBlob(r, 'image/png'));
-    if (!blob) return null;
-    out.push([blob, s]);
+  for (const g of slideBatches(sl)) {
+    if (n > 1) { c = slidesCv(g[0], g[g.length - 1]); renderFrame(c.getContext('2d'), 0, 1, true); }
+    for (const s of g) {
+      if (n > 1) { const x = one.getContext('2d'); x.clearRect(0, 0, one.width, one.height); x.drawImage(c, s * W() - c._x, 0, W(), H(), 0, 0, W(), H()); }
+      const blob = await new Promise(r => one.toBlob(r, 'image/png'));
+      if (!blob) return null;
+      out.push([blob, s]);
+    }
   }
   return out;
 }
@@ -8976,11 +9052,11 @@ async function saveSelectionPng(sel) {
   const x0 = Math.max(0, Math.floor(Math.min(...bs.map(o => o.x)) - pad)), y0 = Math.max(0, Math.floor(Math.min(...bs.map(o => o.y)) - pad));
   const x1 = Math.min(fw, Math.ceil(Math.max(...bs.map(o => o.x + o.w)) + pad)), y1 = Math.min(fh, Math.ceil(Math.max(...bs.map(o => o.y + o.h)) + pad));
   if (x1 <= x0 || y1 <= y0) { toast('A seleção está fora do quadro'); return; }
-  const c = softCv(fw, fh);
+  const c = slidesCv(slideAt(x0), slideAt(x1 - 1));
   RT.only = new Set(sel.map(l => l.id));
   try { renderFrame(c.getContext('2d'), T, 1, true); } finally { RT.only = null; needs = true; }
   const out = document.createElement('canvas'); out.width = x1 - x0; out.height = y1 - y0;
-  out.getContext('2d').drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  out.getContext('2d').drawImage(c, x0 - c._x, y0, out.width, out.height, 0, 0, out.width, out.height);
   const blob = await new Promise(r => out.toBlob(r, 'image/png'));
   if (!blob) { toast('Não consegui gerar a imagem'); return; }
   await saveFile(blob, `${outName()}-selecao-${T.toFixed(1).replace('.', ',')}s.png`);
@@ -8993,10 +9069,11 @@ async function saveFramePng(mode) {
   // carrossel: uma imagem por slide, cada uma um download (o Chrome não deixa escolher a pasta Downloads no seletor de pasta)
   const dir = null;
   await document.fonts.ready; await seekVideos(T);
-  const c = softCv(FW(), H());
-  renderFrame(c.getContext('2d'), T, 1, true); needs = true;
+  let c = null;
+  const shot = (a, b) => { c = slidesCv(a, b); renderFrame(c.getContext('2d'), T, 1, true); needs = true; };
   const nm = `${outName()}-${T.toFixed(1).replace('.', ',')}s`;
   if (n < 2) {
+    shot(0, 0);
     const blob = await new Promise(r => c.toBlob(r, 'image/png'));
     if (!blob) { toast('Não consegui gerar a imagem'); return; }
     saveFile(blob, `${nm}.png`); return;
@@ -9004,7 +9081,8 @@ async function saveFramePng(mode) {
   const one = document.createElement('canvas'); one.width = W(); one.height = H();
   const x = one.getContext('2d');
   for (let s = 0; s < n; s++) {
-    x.clearRect(0, 0, one.width, one.height); x.drawImage(c, s * W(), 0, W(), H(), 0, 0, W(), H());
+    if (s % SLIDE_BATCH === 0) shot(s, Math.min(n, s + SLIDE_BATCH) - 1);
+    x.clearRect(0, 0, one.width, one.height); x.drawImage(c, s * W() - c._x, 0, W(), H(), 0, 0, W(), H());
     const blob = await new Promise(r => one.toBlob(r, 'image/png'));
     if (!blob) { toast('Não consegui gerar a imagem'); return; }
     await saveOut(dir, blob, `${nm}${slideFile(s)}.png`);
@@ -14684,7 +14762,7 @@ function setSlideDur(i, v) {
   const n = slides(); v = v > 0 ? clamp(v, 2, DUR_MAX) : 0;
   const was = slideDur(i); if (v === was) return;
   pushUndo(); pause();
-  const D0 = S.duration, still0 = !!S.still, d = (S.sdur || []).slice(0, SLIDES_MAX);
+  const D0 = S.duration, still0 = !!S.still, d = (S.sdur || []).slice(0, n);
   for (let k = 0; k < n; k++) d[k] = slideDur(k);
   d[i] = v;
   const vids = d.slice(0, n).filter(x => x > 0), D = vids.length ? Math.max(...vids) : D0;
@@ -14752,7 +14830,7 @@ function setStill(on) {
 }
 // carrossel: mais ou menos slides. Nada se mexe (x é em larguras de slide); o que fica depois do último slide só sai de vista
 function setSlides(v) {
-  const n = clamp(Math.round(+v || 1), 1, SLIDES_MAX), was = slides();
+  const n = Number.isFinite(+v) ? Math.max(1, Math.round(+v || 1)) : slides(), was = slides();
   if (n === was) { renderFormats(); return; }
   pushUndo();
   // de volta a um quadro só: a duração (ou imagem) passa a ser a do slide 1
