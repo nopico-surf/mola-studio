@@ -10083,7 +10083,9 @@ async function buildMix(sr = 48000, d = S.duration, sl = null, voice = false) {
     // arquivo, e os dois cruzam na janela (sem resto no arquivo, começa/acaba onde dá)
     const XV = !loop && V && xfPairs(), xi = XV && XV.n && XV.inn.get(V.id), xo = XV && XV.n && XV.out.get(V.id);
     const pre = xi ? Math.max(0, t0 - xi.t0) : 0, post = xo ? Math.max(0, Math.min(d, xo.t1) - stop) : 0;
-    let st = t0 - pre, o0 = sp === 1 && pt === 1 ? bt(a) - pre : bt(a); if (o0 < 0) { st -= o0; o0 = 0; } st = Math.max(0, st);
+    // o buffer (original ou já esticado por velocidade/tom) anda 1:1 com a timeline: o pré-rolo é sempre "pre" segundos antes de bt(a).
+    // O que não existe no buffer (antes do começo do trecho) ou na mistura (antes de 0) adia o começo, nunca muda o ponto do som
+    let st = t0 - pre, o0 = bt(a) - pre; if (o0 < 0) { st -= o0; o0 = 0; } if (st < 0) { o0 -= st; st = 0; }
     const en = Math.min(d, stop + post), up = pre ? t0 + pre : st + .01, dn = post ? Math.max(up, stop - post) : en - .01;
     // rampas de 10 ms nas pontas: sem estalo no corte
     g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(v, up); g.gain.setValueAtTime(v, Math.max(up, dn)); g.gain.linearRampToValueAtTime(0, en);
