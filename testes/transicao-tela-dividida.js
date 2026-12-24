@@ -27,12 +27,12 @@ const ok = (c, msg, extra) => { if (c) console.log('ok   ' + msg); else { falhas
     let r = 0, bl = 0, other = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] > 100 && d[i + 2] < 60) r++; else if (d[i + 2] > 100 && d[i] < 60) bl++; else other++; }
     const n = d.length / 4; return { r:r / n, b:bl / n, o:other / n };
   }, t);
-  for (const k of ['doors', 'doorsin', 'split2', 'strips']) for (const dir of ['l', 'r', 'u', 'd']) {
+  for (const k of ['doors', 'doorsin', 'split2', 'strips', 'meld', 'meldin', 'meldwipe']) for (const dir of ['l', 'r', 'u', 'd']) {
     await p.evaluate(({ k, dir }) => { __B.xin = { k, d:1, dir }; changed({ layers:true }); }, { k, dir });
     const a = await grid(1.45), z = await grid(2.55), m = await grid(2);
     ok(a.r > .995, `${k}/${dir}: antes da janela só o vermelho`, a);
     ok(z.b > .995, `${k}/${dir}: depois da janela só o azul`, z);
-    ok(m.r > .02 && m.b > .02 && m.o < .4, `${k}/${dir}: no meio aparecem os dois`, m);
+    const soft = k.startsWith('meld'); ok(soft ? m.o > .1 : (m.r > .02 && m.b > .02 && m.o < .4), `${k}/${dir}: no meio aparecem os dois`, m);
   }
   await b.close(); console.log(falhas ? falhas + ' falha(s)' : 'tudo certo'); process.exit(falhas ? 1 : 0);
 })();

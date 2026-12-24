@@ -3983,6 +3983,8 @@ function drawBlockBody(ctx, L, G, info, R) {
     const G0 = G, stamp = stampOn(L) && L.mask !== 'fit';
     if (stamp && (G.img || !R.export)) { ctx.save(); ctx.fillStyle = stampV(L, 'stCol'); ctx.fill(stampPath(L, G)); ctx.restore(); G = stampInner(L, G); }
     if (G.img) {
+     const fe = featherOf(L, G); // borda suave: a foto/vídeo se desfaz num degradê nas bordas (pedido do usuário)
+     const paintImg = ctx => {
       ctx.save();
       if (L.mask === 'circle') { ctx.beginPath(); ctx.ellipse(0, 0, G.w / 2, G.h / 2, 0, 0, TAU); }
       else rrect(ctx, -G.w / 2, -G.h / 2, G.w, G.h, radOf(L));
@@ -3999,6 +4001,8 @@ function drawBlockBody(ctx, L, G, info, R) {
       ctx.restore();
       if (L.aVig && masked(L)) adjVignette(ctx, L.aVig, G.w, G.h);
       ctx.restore();
+     };
+     if (fe) featherDraw(ctx, G, fe, paintImg); else paintImg(ctx);
       if (strokeSee(L)) strokeOnPath(ctx, stamp ? stampPath(L, G0) : L.mask === 'circle' ? (() => { const p = new Path2D(); p.ellipse(0, 0, G.w / 2, G.h / 2, 0, 0, TAU); return p; })() : rrectP(-G.w / 2, -G.h / 2, G.w, G.h, radOf(L)), L);
       drawDevice(ctx, L, G); // moldura de celular ou navegador em volta da máscara
     } else if (!R.export) {
@@ -4054,6 +4058,29 @@ function drawBlockBody(ctx, L, G, info, R) {
     if (ls) ctx.letterSpacing = '0px';
     if (L.underline) { const w = ctaMeasure(L).w; ctx.fillRect(-ls / 2 - w / 2, UL_Y * L.size, w, UL_H * L.size); } // sublinhado do texto do botão
   }
+}
+// borda suave (L.feT/feB/feL/feR, px do vídeo; ausente = reta): a imagem (ou o quadro do vídeo) é desenhada numa tela à parte e as bordas
+// são apagadas por um degradê suave, então ela se funde no que está atrás (dois vídeos empilhados com a emenda macia)
+function featherOf(L, G) {
+  const T = Math.min(+L.feT || 0, G.h / 2), B = Math.min(+L.feB || 0, G.h / 2), Lf = Math.min(+L.feL || 0, G.w / 2), R = Math.min(+L.feR || 0, G.w / 2);
+  return T > .5 || B > .5 || Lf > .5 || R > .5 ? { T, B, L:Lf, R } : null;
+}
+function featherDraw(ctx, G, fe, paint) {
+  const m = ctx.getTransform(), sc = Math.max(.05, Math.hypot(m.a, m.b));
+  let cw = Math.ceil(G.w * sc), ch = Math.ceil(G.h * sc); const q = Math.min(1, 4096 / Math.max(cw, ch)); cw = Math.max(2, Math.ceil(cw * q)); ch = Math.max(2, Math.ceil(ch * q));
+  const cv = fxCanvas(5, cw, ch), x = cv.getContext('2d');
+  x.save(); x.translate(cw / 2, ch / 2); x.scale(cw / G.w, ch / G.h); paint(x); x.restore();
+  x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'destination-out';
+  const edge = (f, x0, y0, x1, y1, rx, ry, rw, rh) => {
+    if (f <= .5) return; const g = x.createLinearGradient(x0, y0, x1, y1);
+    for (let i = 0; i <= 10; i++) { const u = i / 10; g.addColorStop(u, 'rgba(0,0,0,' + (1 - u * u * (3 - 2 * u)).toFixed(3) + ')'); }
+    x.fillStyle = g; x.fillRect(rx, ry, rw, rh);
+  };
+  const ft = fe.T * ch / G.h, fb = fe.B * ch / G.h, fl = fe.L * cw / G.w, fr = fe.R * cw / G.w;
+  edge(ft, 0, 0, 0, ft, 0, 0, cw, ft); edge(fb, 0, ch, 0, ch - fb, 0, ch - fb, cw, fb);
+  edge(fl, 0, 0, fl, 0, 0, 0, fl, ch); edge(fr, cw, 0, cw - fr, 0, cw - fr, 0, fr, ch);
+  x.globalCompositeOperation = 'source-over';
+  ctx.drawImage(cv, 0, 0, cw, ch, -G.w / 2, -G.h / 2, G.w, G.h);
 }
 const freeType = L => ((L.type === 'image' || L.type === 'shape' || tpFree(L)) && !L.keepIn); // sem margem: imagem e forma podem sangrar (com "Manter dentro da margem" obedecem)
 // texto em círculo ou numa forma é desenho, como a forma: a caixa (o círculo inteiro) não é empurrada pela margem, senão saía do disco/da forma
@@ -5080,7 +5107,34 @@ const XFS = {
   split2:   { label:'Tela dividida', dur:.7, clip:true, dir:true, mix:(c, a, b, u, Z, k, x) => xfStrips(c, a, b, Z, x, xfIO(u), 2) },
   // o mesmo com 4 faixas, uma para cada lado, alternando
   strips:   { label:'Faixas', dur:.8, clip:true, dir:true, mix:(c, a, b, u, Z, k, x) => xfStrips(c, a, b, Z, x, xfIO(u), 4) },
+  // ---- fundir (sem borda dura: uma imagem se dissolve na outra por um degradê largo) ----
+  // o próximo nasce de uma faixa no meio e se espalha para os lados, a emenda é um degradê
+  meld:     { label:'Fundir ao meio', dur:.9, clip:true, dir:true, mix:(c, a, b, u, Z, k, x, ref) => {
+    const e = xfIO(u), F = .4, r = e * (.5 + F), [g0, g1] = xfAxis(x, Z);
+    xfSoft(c, ref, a, b, Z, e, c.createLinearGradient(g0[0], g0[1], g1[0], g1[1]), xfRamp(c, g0, g1, s => (r - Math.abs(s - .5)) / F)); } },
+  // o inverso: o próximo vem das duas bordas e se encontra no meio
+  meldin:   { label:'Fundir pelas bordas', dur:.9, clip:true, dir:true, mix:(c, a, b, u, Z, k, x, ref) => {
+    const e = xfIO(u), F = .4, r = e * (.5 + F), [g0, g1] = xfAxis(x, Z);
+    xfSoft(c, ref, a, b, Z, e, null, xfRamp(c, g0, g1, s => (r - (.5 - Math.abs(s - .5))) / F)); } },
+  // varredura macia: a frente do próximo avança na direção escolhida com um degradê de mais da metade do quadro
+  meldwipe: { label:'Fundir deslizando', dur:1, clip:true, dir:true, mix:(c, a, b, u, Z, k, x, ref) => {
+    const e = xfIO(u), F = .6, front = e * (1 + F), [vx, vy] = xfV(x), span = vx ? Z.w : Z.h;
+    const sx = vx < 0 ? Z.x + Z.w : Z.x, sy = vy < 0 ? Z.y + Z.h : Z.y;
+    xfSoft(c, ref, a, b, Z, e, null, xfRamp(c, [sx, sy], [sx + vx * span, sy + vy * span], s => (front - s) / F)); } },
 };
+// eixo do degradê "ao meio": l/r = da esquerda para a direita, u/d = de cima para baixo
+function xfAxis(x, Z) { return xfV(x)[0] ? [[Z.x, Z.y], [Z.x + Z.w, Z.y]] : [[Z.x, Z.y], [Z.x, Z.y + Z.h]]; }
+// gradiente de máscara (alfa f(s), s de 0 a 1 entre os dois pontos)
+function xfRamp(c, p0, p1, f) {
+  const g = c.createLinearGradient(p0[0], p0[1], p1[0], p1[1]);
+  for (let i = 0; i <= 24; i++) g.addColorStop(i / 24, 'rgba(0,0,0,' + clamp(f(i / 24)).toFixed(3) + ')');
+  return g;
+}
+// A por baixo (crescendo um pouco) e B por cima, com a máscara macia g; B começa um pouco maior e assenta
+function xfSoft(c, ref, a, b, Z, e, unused, g) {
+  const tmp = xfTmp(ref, 'xe'); xfPut(tmp.getContext('2d'), b, 1, Z, 1.07 - .07 * e);
+  xfPut(c, a, 1, Z, 1 + .04 * e); xfPut(c, xfMasked(ref, tmp, Z, g));
+}
 // recorta src num retângulo e desenha deslocado (dx, dy)
 function xfClipDraw(c, src, rx, ry, rw, rh, dx, dy) {
   c.save(); c.beginPath(); c.rect(rx, ry, rw, rh); c.clip(); c.drawImage(src, dx, dy); c.restore();
@@ -5111,7 +5165,7 @@ function xfStrips(c, a, b, Z, x, e, n) {
   }
 }
 const XF_KEYS = ['dissolve', 'black', 'white', 'blur', 'push', 'slide', 'whip', 'zoom', 'zoomout', 'spin', 'wipe', 'circle', 'glitch',
-  'zblur', 'spinblur', 'flare', 'leak', 'burn', 'expo', 'rgb', 'shake', 'split2', 'strips', 'doors', 'doorsin'];
+  'zblur', 'spinblur', 'flare', 'leak', 'burn', 'expo', 'rgb', 'shake', 'meld', 'meldin', 'meldwipe', 'split2', 'strips', 'doors', 'doorsin'];
 Object.assign(XFS, MPH); // Transformar: presets entre elementos (js/transformar.js, MPH_KEYS)
 // desenha a mistura de A e B no lugar do de cima (drawLayerFx)
 const XF_BUDGET = 4e6; // px de cada tela da transição no palco com zoom
@@ -15843,6 +15897,11 @@ function maskSegF(L) {
       L.mask = v; changed({ props:true });
     } })));
 }
+// Borda suave: cada lado se desfaz num degradê (0 = reta). Serve para emendar dois vídeos empilhados sem corte seco
+function featherFields(L) {
+  const px = v => Math.round(v) + ' px', row = (k, nm) => rangeF(L, k, nm, 0, 600, 1, px, { cap:4000 });
+  return [row('feT', 'Borda suave em cima'), row('feB', 'Borda suave embaixo'), row('feL', 'Borda suave à esquerda'), row('feR', 'Borda suave à direita')];
+}
 function mediaFields(L) {
   return [
     ...(L.video ? (peersOf(L).filter(o => o.video).length > 1 ? [] : soundNote(L)) : videoSelFields()),
@@ -15857,6 +15916,7 @@ function mediaFields(L) {
       L.tint ? h('p', { class:'hint', text:'Troca todas as cores da imagem por esta, mantendo a transparência. Serve para PNG de ícone ou logo de uma cor só.' }) : null]),
     field('Virar', h('div', { class:'segs ico', role:'group', 'aria-label':'Virar' }, [['flipX', 'Espelhar na horizontal'], ['flipY', 'Espelhar na vertical']].map(([k, tip]) =>
       h('button', { type:'button', 'aria-pressed':String(!!L[k]), html:ICONS[k], title:tip, 'aria-label':tip, onclick:() => { pushUndo(); const on = !L[k]; for (const o of peersOf(L)) { if (on) o[k] = true; else delete o[k]; } changed({ layers:true }); renderProps(); } })))),
+    ...featherFields(L),
     field('Moldura', segPick(L, 'device', Object.entries(DEVICES), (v, o) => {
       if (v === 'phone') { o.mask = 'rect'; o.mh = +(o.size * 2.05).toFixed(4); o.radius = Math.round(o.size * SU * .12); o.zoom = 1; o.ix = 0; o.iy = 0; }
       if (v === 'browser' || v === 'stamp') { if (o.mask !== 'rect' && o.mask !== 'circle' || v === 'browser') o.mask = 'rect'; if (o.mh == null) { const G = blockGeom(o); o.mh = +((G ? G.h / SU : o.size * .62)).toFixed(4); } o.radius = 0; }
