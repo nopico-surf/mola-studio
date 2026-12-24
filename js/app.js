@@ -15683,7 +15683,7 @@ function vidSpeedFields(L, upd) {
 // SIL = o modo escolhido: min = pausa mínima (s) para cortar, padA/padB = folga que fica antes/depois da fala, blip = estalo que não conta,
 // db = quantos dB abaixo da voz (95% das energias) ainda é pausa (nunca abaixo do chão de ruído + 6 dB). O modo vem de localStorage 'mola-sil' (Suave | Normal | Apertado)
 const SIL_MODES = { soft:{ name:'Suave', min:.5, padA:.1, padB:.15, blip:.12, db:30 }, normal:{ name:'Normal', min:.3, padA:.08, padB:.12, blip:.1, db:26 },
-  tight:{ name:'Apertado', min:.18, padA:.05, padB:.08, blip:.08, db:22 } };
+  tight:{ name:'Apertado', min:.18, padA:.05, padB:.08, blip:.08, db:22 }, max:{ name:'Máximo', min:.1, padA:.03, padB:.05, blip:.05, db:17 } };
 const silMode = () => { try { return SIL_MODES[localStorage.getItem('mola-sil')] ? localStorage.getItem('mola-sil') : 'normal'; } catch (e) { return 'normal'; } };
 const SIL = { ...SIL_MODES[silMode()] };
 function speechRuns(buf, a, b) {
@@ -15741,7 +15741,7 @@ function silenceFields(L) {
   const P = vidPlan(L), n = P.ps.filter(p => p.jump).length;
   // quão apertado: Suave só tira as pausas longas, Apertado também as curtas de respiro entre as frases (vale para o próximo clique)
   // modo, botão e resultado são uma coisa só (o modo é o que o botão usa): ficam juntos num cartão, e o botão diz qual modo vai usar
-  const how = modeF('Quão apertado', Object.entries(SIL_MODES).map(([k, m]) => [k, m.name, k === 'soft' ? 'Só as pausas longas, deixa uma folga maior' : k === 'normal' ? 'Pausas a partir de 0,3 s' : 'Também as pausas curtas, bem seco']),
+  const how = modeF('Quão apertado', Object.entries(SIL_MODES).map(([k, m]) => [k, m.name, k === 'soft' ? 'Só as pausas longas, deixa uma folga maior' : k === 'normal' ? 'Pausas a partir de 0,3 s' : k === 'tight' ? 'Também as pausas curtas, bem seco' : 'Pega até as micropausas e o chiado baixo entre as palavras, corte bem colado na fala']),
     silMode(), v => { try { localStorage.setItem('mola-sil', v); } catch (e) {} Object.assign(SIL, SIL_MODES[v]); renderProps(); });
   how.classList.add('stack');
   const mode = SIL_MODES[silMode()].name;

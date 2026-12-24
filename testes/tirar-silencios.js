@@ -122,7 +122,7 @@ const FPS = 10, DUR = 20, TALK = [[.5, 3], [4.5, 7], [7.3, 10], [12, 15]];
   // ---------- modos Suave | Normal | Apertado: a linha do painel muda o que o próximo clique corta ----------
   await p.evaluate(() => { select(S.layers.find(l => l.video).id, true); renderProps(); });
   const modes = await p.locator('#props .field:has(> label:text-is("Quão apertado")) .segs button').allTextContents();
-  ok(modes.join('|') === 'Suave|Normal|Apertado', 'o painel tem a linha "Quão apertado" com Suave | Normal | Apertado', modes);
+  ok(modes.join('|') === 'Suave|Normal|Apertado|Máximo', 'o painel tem a linha "Quão apertado" com Suave | Normal | Apertado | Máximo', modes);
   await p.locator('#props .field:has(> label:text-is("Quão apertado")) .segs button', { hasText:'Apertado' }).click();
   const tight = await p.evaluate(() => ({ ls:localStorage.getItem('mola-sil'), min:SIL.min, pressed:[...document.querySelectorAll('#props .field:has(> label) .segs button[aria-pressed="true"]')].map(b => b.textContent) }));
   ok(tight.ls === 'tight' && tight.min === .18 && tight.pressed.includes('Apertado'), 'escolher Apertado vale já (SIL, localStorage e botão marcado)', tight);
