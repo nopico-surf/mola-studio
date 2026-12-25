@@ -87,6 +87,22 @@ const FPS = 10, DUR = 10, TALKS = [[[1, 4], [6, 9]], [[2, 5], [7, 9.5]]];
   ok(x.gap < .01 && x.pairs === 1 && !x.fo && !x.fi, 'com transição os clipes se encostam, formam o par e saem as suaves do som', x);
   const mix = await p.evaluate(async () => { const buf = await buildMix(16000, S.duration, null, true), d = buf.getChannelData(0); let e = 0; for (let i = 0; i < d.length; i++) e += d[i] * d[i]; return { dur:buf.duration, rms:Math.sqrt(e / d.length) }; });
   ok(mix.rms > .05, 'o som montado com transição e cortes secos toca (mistura não vazia)', mix);
+  // o botão da coluna da esquerda vale para todos os vídeos, sem escolher nada
+  await p.evaluate(() => { RT.picks = new Set(); RT.selected = null; renderProps(); renderLayers(); });
+  ok(await p.locator('#joinBox .sil-go').count() === 1, 'a coluna da esquerda tem o botão Juntar clipes com nada escolhido');
+  await p.locator('#joinBox select#join-k').selectOption('cut');
+  await p.locator('#joinBox .sil-go').click();
+  await p.waitForFunction(() => { const [A, B] = S.layers.filter(l => l.video).sort((x, y) => x.start - y.start); return B && !B.xin && B.start < A.end - .05; }, null, { timeout:20000 });
+  ok(true, 'o botão da esquerda junta todos os vídeos da timeline (Corte seco)');
+  // emendas: uma linha por par, com o tipo e a sobreposição de cada uma; mudar leva os clipes seguintes
+  ok(await p.locator('#joinBox .sil-card:has(.sil-head:text-is("Emendas")) select').count() === 1, 'a lista de Emendas tem uma linha para o par de clipes');
+  const before = await p.evaluate(() => { const [A, B] = S.layers.filter(l => l.video).sort((x, y) => x.start - y.start); return { ov:A.end - B.start, end:B.end }; });
+  await p.locator('#joinBox .sil-card:has(.sil-head:text-is("Emendas")) .segs button', { hasText:'Longa' }).click();
+  const after = await p.evaluate(() => { const [A, B] = S.layers.filter(l => l.video).sort((x, y) => x.start - y.start), au = S.layers.find(l => l.type === 'audio' && l.link === A.id); return { ov:A.end - B.start, end:B.end, fo:au.afOut }; });
+  ok(Math.abs(after.ov - .5) < .01 && Math.abs(after.fo - .5) < .01 && after.end < before.end, 'trocar a sobreposição da emenda para Longa (0,5 s) aproxima o clipe seguinte', { before, after });
+  await p.locator('#joinBox .sil-card:has(.sil-head:text-is("Emendas")) select').selectOption('dissolve');
+  const tr = await p.evaluate(() => { const [A, B] = S.layers.filter(l => l.video).sort((x, y) => x.start - y.start); return { gap:Math.abs(A.end - B.start), xin:B.xin && B.xin.k }; });
+  ok(tr.gap < .01 && tr.xin === 'dissolve', 'trocar a emenda para Dissolver encosta os clipes e liga a transição', tr);
   await p.screenshot({ path:path.join(outDir, 'juntar-1.png') });
   await p.evaluate(() => undo()); await p.evaluate(() => undo());
   await b.close();

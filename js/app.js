@@ -11830,7 +11830,18 @@ function syncSel() {
     else if (row.dataset.gid) { row.classList.toggle('sel', on(row.dataset.gid)); const c = row.querySelector('.lcell'); if (c) c.classList.toggle('has-sel', hasSel(row.dataset.gid)); }
   }
 }
+// "Juntar clipes" sempre à vista na coluna da esquerda quando o arquivo tem 2 ou mais vídeos: vale para todos eles, sem escolher nada
+function renderJoinBox() {
+  const box = $('#joinBox'); if (!box) return;
+  const vs = S.layers.filter(l => l.type === 'image' && l.video && !l.locked), ok = vs.length >= 2 && slides() === 1 && !S.still;
+  const ps = ok ? jointPairs(vs) : [];
+  const key = ok ? vs.map(v => v.id).join() + JSON.stringify(JOIN) + silMode() + ps.map(({ A, B }) => jointKind(B) + (A.end - B.start).toFixed(2) + (B.xin ? B.xin.d : '')).join() : '';
+  if (box._k === key) return; box._k = key; box.innerHTML = '';
+  if (ok) box.append(...joinFields(vs, true), ...jointRows(vs));
+}
+const joinRefresh = () => { renderProps(); renderJoinBox(); };
 function renderLayers() {
+  renderJoinBox();
   revealPicks(); // antes da assinatura: abrir um frame muda S.groups e a lista é refeita
   const box = $('#layers'), sig = layersSig();
   if (sig === RT.layersSig && box.childElementCount && !document.querySelector('#layers .nm-edit, #tl .nm-edit')) { syncSel(); return; }
@@ -12425,7 +12436,7 @@ function renderTimeline() {
       // Shift/Ctrl + clique na barra do frame: soma ou tira o frame da seleção (como no nome), sem mover nada
       if (m && (e.shiftKey || e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); toggleGroupSel(gid); return; }
       if (m && mem.some(l => l.locked)) { e.stopPropagation(); select(mem[mem.length - 1].id); lockedNote(mem); return; } // grupo com item bloqueado não se move
-      if (m) tlDragGroup(e, gid, bar, m); else tlScrub(e);
+      if (m) tlDragGroup(e, gid, bar, m); else tlLaneDown(e);
     });
     lane.addEventListener('pointermove', e => {
       if (bar.classList.contains('drag')) return;
@@ -12456,7 +12467,7 @@ function renderTimeline() {
       if (m && L.locked) { e.stopPropagation(); if (!isPicked(L.id)) select(L.id, true); tlScrub(e); return; } // bloqueada: a barra só seleciona
       const ch = L.capt && m ? capTlHit(L, bar, e.clientX) : null; // legenda: o trecho sob o ponteiro (antes da barra inteira)
       if (ch) { capTlDrag(e, L, bar, ch); return; }
-      if (m) tlDrag(e, L, bar, m); else tlScrub(e);
+      if (m) tlDrag(e, L, bar, m); else tlLaneDown(e);
     });
     lane.addEventListener('pointermove', e => {
       if (bar.classList.contains('drag')) return;
@@ -12496,6 +12507,57 @@ function tlScrub(e) {
   const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); removeEventListener('dragstart', nodrag, true); };
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up); addEventListener('dragstart', nodrag, true);
 }
+// espaço vazio da faixa (pedido do usuário: jeito fácil de escolher várias camadas na timeline): arrastar para cima ou para baixo
+// desenha um retângulo e escolhe as barras que ele toca (frame tocado = inteiro); para os lados continua levando a agulha, e um clique
+// também. Shift + arrastar soma ao que já está escolhido, em qualquer direção.
+function tlLaneDown(e) {
+  const g = tlGeom(); if (!g) return tlScrub(e);
+  e.preventDefault(); try { getSelection().removeAllRanges(); } catch (er) {}
+  const tl = g.tl, x0 = e.clientX, y0 = e.clientY, add = e.shiftKey, base = add ? new Set(pickedLayers().map(l => l.id)) : new Set();
+  const nodrag = ev => ev.preventDefault();
+  let box = null, mode = null, sel = null;
+  const tlR = () => tl.getBoundingClientRect();
+  const hits = (ax, ay, bx, by) => {
+    const xa = Math.min(ax, bx), xb = Math.max(ax, bx), ya = Math.min(ay, by), yb = Math.max(ay, by), ids = new Set(), rows = [];
+    for (const r of tl.querySelectorAll('.tl-row')) {
+      const rr = r.getBoundingClientRect(), br = (r.querySelector('.tl-bar') || r).getBoundingClientRect();
+      if (rr.bottom < ya || rr.top > yb || br.right < xa || br.left > xb) continue;
+      rows.push(r);
+    }
+    for (const r of rows) if (r.dataset.gid) gleaves(r.dataset.gid).forEach(l => ids.add(l.id));
+    for (const r of rows) if (r.dataset.id) ids.add(r.dataset.id);
+    return ids;
+  };
+  const paint = ids => tl.querySelectorAll('.tl-row').forEach(r => {
+    const on = r.dataset.gid ? gleaves(r.dataset.gid).length > 0 && gleaves(r.dataset.gid).every(l => ids.has(l.id)) : ids.has(r.dataset.id);
+    r.classList.toggle('sel', on);
+  });
+  const mv = ev => {
+    if (!mode) {
+      const ax = Math.abs(ev.clientX - x0), ay = Math.abs(ev.clientY - y0); if (Math.max(ax, ay) <= 3) return;
+      if (!add && ax >= ay) { mode = 'scrub'; stop(); tlScrub(ev); return; }
+      mode = 'box'; box = h('div', { class:'tl-marq' }); tl.append(box); tl.classList.add('marq');
+    }
+    const r = tlR(), sx = x0 - r.left + tl.scrollLeft, sy = y0 - r.top + tl.scrollTop, cx = ev.clientX - r.left + tl.scrollLeft, cy = ev.clientY - r.top + tl.scrollTop;
+    box.style.left = Math.min(sx, cx) + 'px'; box.style.top = Math.min(sy, cy) + 'px'; box.style.width = Math.abs(cx - sx) + 'px'; box.style.height = Math.abs(cy - sy) + 'px';
+    sel = new Set([...base, ...hits(x0, y0, ev.clientX, ev.clientY)]); paint(sel);
+  };
+  const stop = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); removeEventListener('dragstart', nodrag, true); };
+  const up = () => {
+    stop();
+    if (!mode) { pause(); T = clamp((x0 - g.x0) / g.w) * S.duration; RT.userSeek = true; needs = true; return; } // só um clique: leva a agulha
+    if (box) { box.remove(); tl.classList.remove('marq'); }
+    if (mode !== 'box') return;
+    const ids = [...(sel || [])].filter(id => S.layers.some(l => l.id === id && l.type !== 'bg'));
+    if (!ids.length) { if (!add) { RT.selected = null; RT.picks = new Set(); renderLayers(); renderProps(); needs = true; } else renderTimeline(); return; }
+    const ls = ids.map(id => S.layers.find(l => l.id === id)), k = new Set(ids);
+    RT.selected = S.layers.filter(l => k.has(l.id)).pop().id; RT.picks = k;
+    // camada de um frame que não veio inteiro: escolha item a item (o frame não sobe sozinho para a seleção)
+    RT.itemPicks = ls.some(l => l.grp && !gleaves(l.grp).every(q => k.has(q.id))) ? k : null; RT.frPicks = null;
+    renderLayers(); renderProps(); needs = true;
+  };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up); addEventListener('dragstart', nodrag, true);
+}
 // qual parte da barra está sob o ponteiro: 'l' | 'r' (borda, com folga de 8px para fora) | 'm' (meio) | null
 function tlHit(bar, cx) {
   // no toque o dedo é grosso e a borda direita fica colada na beirada da tela (a folga para fora não existe): zona de dentro maior
@@ -12510,11 +12572,13 @@ function tlHit(bar, cx) {
 function tlStack(tl, bar, moving, y0) {
   const set = new Set(moving);
   // frame inteiro que se move (ele e os de dentro): a estrutura dele não muda, só o lugar na pilha
-  const wg = (moving[0].grp && gchain(moving[0].grp).find(g => { const lv = gleaves(g); return lv.length === set.size && lv.every(l => set.has(l)); })) || null, whole = !!wg;
+  const wg = (moving[0].grp && gchain(moving[0].grp).find(g => { const lv = gleaves(g); return lv.length === set.size && lv.every(l => set.has(l)); })) || null;
+  // vários frames inteiros (e camadas soltas) escolhidos juntos: cada um mantém a estrutura, só o lugar na pilha muda (pedido do usuário: subir/descer a seleção toda)
+  const multi = !wg && moving.length > 1 && moving.every(l => !l.grp || gleaves(gtop(l.grp)).every(q => set.has(q))), whole = !!wg || multi;
   const byId = id => S.layers.find(l => l.id === id), grpOf = r => r.dataset.gid || (byId(r.dataset.id) || {}).grp;
   // frame (ou grupo de cima) que a linha representa no nível do que se move: os irmãos do frame que anda, ou o de fora de todos
   const lvl = r => { const g = grpOf(r); if (!g) return null; const c = gchain(g), p = gpar(wg), i = p ? c.indexOf(p) : -1; return c[i + 1] || null; };
-  const own = r => r.dataset.gid ? (whole && ginside(r.dataset.gid, wg)) || gleaves(r.dataset.gid).every(l => set.has(l)) : set.has(byId(r.dataset.id));
+  const own = r => r.dataset.gid ? (wg && ginside(r.dataset.gid, wg)) || gleaves(r.dataset.gid).every(l => set.has(l)) : set.has(byId(r.dataset.id));
   const all = [...tl.querySelectorAll('.tl-row')], rows = all.filter(r => !own(r));
   all.forEach(r => r.classList.toggle('moving', own(r)));
   const line = h('div', { class:'tl-drop', hidden:true }, [h('span')]); tl.append(line);
@@ -12650,7 +12714,7 @@ function tlDragGroup(e, gid, bar, mode) {
       const ax = Math.abs(ev.clientX - x0), ay = Math.abs(ev.clientY - y0); if (Math.max(ax, ay) <= 3) return;
       // para os lados muda o tempo; para cima ou para baixo muda a ordem
       axis = mode === 'm' && ay > ax ? 'y' : 'x';
-      if (axis === 'y') { tip.remove(); stk = tlStack(g.tl, bar, mem, y0); }
+      if (axis === 'y') { tip.remove(); stk = tlStack(g.tl, bar, mem.concat(others.filter(l => !mem.includes(l))), y0); }
     }
     if (stk) { stk.move(ev.clientY); return; }
     const dt = (ev.clientX - x0) / g.w * d; moved = true;
@@ -15836,20 +15900,59 @@ async function joinClips(vs, o = JOIN) {
   changed({ layers:true, props:true }); renderTimeline(); needs = true;
   toast(`${vs.length} clipes juntos, ${fmtSec(t - vs[0].start)} no total` + (o.sil ? (cuts ? `, ${cuts} ${cuts === 1 ? 'silêncio tirado' : 'silêncios tirados'} (${fmtSec(gone)} a menos)` : ', sem silêncio para tirar') + (nosil ? `. ${nosil} sem som ou sem fala separável` : '') : ''), 8000, UNDO_ACT);
 }
-function joinFields(vs) {
+/* Emendas (pedido do usuário: juntar tudo com um botão e depois ver, emenda por emenda, onde quer sobreposição ou transição): cada par de
+   clipes seguidos que se encostam (o 2º começa entre 0,65 s antes e 0,12 s depois do fim do 1º) é uma emenda. setJoint troca o tipo e a
+   sobreposição/duração de uma emenda e leva junto todos os clipes depois dela (ripple), que mantêm as emendas deles */
+const jointPairs = vs => {
+  vs = vs.filter(v => v.type === 'image' && v.video).sort((x, y) => x.start - y.start);
+  const out = []; for (let i = 1; i < vs.length; i++) { const A = vs[i - 1], B = vs[i], e = A.end ?? S.duration; if (B.start <= e + .12 && B.start >= e - .65) out.push({ A, B, n:i }); }
+  return out;
+};
+const jointKind = B => B.xin && XFS[B.xin.k] ? B.xin.k : 'cut';
+function setJoint(A, B, k, val) {
+  pushUndo();
+  const soundOf = V => S.layers.filter(a => a.type === 'audio' && linkOf(a) === V), cutK = k === 'cut';
+  const sp = cutK ? Math.min(val, vidPlan(A).cyc * .5, vidPlan(B).cyc * .5) : 0, dl = (A.end - sp) - B.start;
+  if (Math.abs(dl) > 1e-4) for (const V of S.layers.filter(l => l.type === 'image' && l.video && l.start >= B.start - 1e-3).sort((x, y) => x.start - y.start)) {
+    V.start = +(V.start + dl).toFixed(3);
+    const need = V.start + vidPlan(V).cyc; if (need > S.duration + .01) setDuration(Math.min(DUR_MAX, Math.ceil(need * 2) / 2));
+    vidFitEnd(V);
+  }
+  for (const a of soundOf(A)) { if (cutK && sp > .01) a.afOut = +sp.toFixed(3); else delete a.afOut; }
+  for (const a of soundOf(B)) { if (cutK && sp > .01) a.afIn = +sp.toFixed(3); else delete a.afIn; }
+  if (cutK) delete B.xin; else B.xin = { k, d:val };
+  B.in = 'cut'; B.inDur = 0; A.out = 'cut'; A.outDur = 0;
+  if (cutK && S.layers.indexOf(B) < S.layers.indexOf(A)) stackAbove([B], A.id);
+  changed({ layers:true, props:true }); renderTimeline(); needs = true; joinRefresh();
+}
+function jointRows(vs) {
+  const ps = jointPairs(vs); if (!ps.length) return [];
+  const keys = ['cut', ...XF_KEYS], nm = k => k === 'cut' ? 'Corte seco' : XFS[k].label;
+  const ovs = [[0, 'Nenhuma'], [.15, 'Curta'], [.3, 'Média'], [.5, 'Longa']], ds = [[.3, 'Curta'], [.5, 'Média'], [.9, 'Longa']];
+  return [h('div', { class:'sil-card' }, [h('div', { class:'sil-head', text:'Emendas' }),
+    h('p', { class:'hint', text:'Cada emenda separada: corte seco com o fim de um sobrepondo o começo do outro, ou uma transição. Os clipes seguintes acompanham.' }),
+    ...ps.flatMap(({ A, B, n }) => {
+      const k = jointKind(B), ov = Math.max(0, +(A.end - B.start).toFixed(2)), cur = k === 'cut' ? ov : (B.xin.d || XFS[k].dur), list = k === 'cut' ? ovs : ds;
+      const sel = h('select', { id:'jt-' + B.id }, keys.map(x => h('option', { value:x, text:nm(x), selected:k === x })));
+      sel.addEventListener('change', () => { const x = sel.value; setJoint(A, B, x, x === 'cut' ? (JOIN.ov || 0) : (JOIN.d || .5)); });
+      return [field(`${n} → ${n + 1}`, sel, 'jt-' + B.id),
+        modeF(k === 'cut' ? 'Sobreposição' : 'Duração', list.map(([v, t]) => [v, t, `${String(v).replace('.', ',')} s`]), list.find(([v]) => Math.abs(v - cur) < .02)?.[0], v => setJoint(A, B, k, v))];
+    })])];
+}
+function joinFields(vs, all) {
   if (vs.length < 2 || slides() > 1 || S.still) return [];
   const keys = ['cut', ...XF_KEYS], nm = k => k === 'cut' ? 'Corte seco' : XFS[k].label;
   const sel = h('select', { id:'join-k' }, keys.map(k => h('option', { value:k, text:nm(k), selected:JOIN.k === k })));
-  sel.addEventListener('change', () => { JOIN.k = sel.value; joinSave(); renderProps(); });
-  const seg = (label, key, list) => modeF(label, list.map(([v, n]) => [v, n, `${String(v).replace('.', ',')} s`]), list.find(([v]) => Math.abs(v - JOIN[key]) < .01)?.[0], v => { JOIN[key] = v; joinSave(); renderProps(); });
+  sel.addEventListener('change', () => { JOIN.k = sel.value; joinSave(); joinRefresh(); });
+  const seg = (label, key, list) => modeF(label, list.map(([v, n]) => [v, n, `${String(v).replace('.', ',')} s`]), list.find(([v]) => Math.abs(v - JOIN[key]) < .01)?.[0], v => { JOIN[key] = v; joinSave(); joinRefresh(); });
   return [h('div', { class:'sil-card' }, [
     h('div', { class:'sil-head', text:'Juntar clipes' }),
-    h('p', { class:'hint', text:`Tira os silêncios dos ${vs.length} vídeos (no modo do Tirar silêncios) e emenda tudo numa linha só, na ordem da timeline.` }),
-    modeF('Silêncios', [[true, 'Tirar', 'Cada vídeo passa pelo Tirar silêncios'], [false, 'Manter', 'Só emenda, sem cortar nada']], JOIN.sil, v => { JOIN.sil = v; joinSave(); renderProps(); }),
+    h('p', { class:'hint', text:`Tira os silêncios ${all ? 'de todos os' : 'dos'} ${vs.length} vídeos ${all ? 'da timeline ' : ''}(no modo do Tirar silêncios) e emenda tudo numa linha só, na ordem da timeline.` }),
+    modeF('Silêncios', [[true, 'Tirar', 'Cada vídeo passa pelo Tirar silêncios'], [false, 'Manter', 'Só emenda, sem cortar nada']], JOIN.sil, v => { JOIN.sil = v; joinSave(); joinRefresh(); }),
     field('Emenda', sel, 'join-k'),
     JOIN.k === 'cut' ? seg('Sobreposição', 'ov', [[0, 'Nenhuma'], [.15, 'Curta'], [.3, 'Média'], [.5, 'Longa']]) : seg('Duração da transição', 'd', [[.3, 'Curta'], [.5, 'Média'], [.9, 'Longa']]),
     h('p', { class:'hint', text:JOIN.k === 'cut' ? 'O clipe seguinte entra um pouco antes do fim do anterior e o som de um cruza com o do outro. A imagem troca seca.' : 'Os clipes se encostam e o som cruza junto com a transição.' }),
-    h('button', { class:'btn sil-go', text:'Juntar clipes', title:'Tira os silêncios e emenda os vídeos escolhidos, um depois do outro', onclick:() => joinClips(vs) })])];
+    h('button', { class:'btn sil-go', text:'Juntar clipes', title:'Tira os silêncios e emenda os vídeos escolhidos, um depois do outro', onclick:() => joinClips(all ? S.layers.filter(l => l.type === 'image' && l.video && !l.locked) : vs) })])];
 }
 async function cutSilence(L) {
   const media = L.type === 'audio' ? L.aud : L.video; if (!media) return;
