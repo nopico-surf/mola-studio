@@ -11833,11 +11833,11 @@ function syncSel() {
 // "Juntar clipes" sempre à vista na coluna da esquerda quando o arquivo tem 2 ou mais vídeos: vale para todos eles, sem escolher nada
 function renderJoinBox() {
   const box = $('#joinBox'); if (!box) return;
-  const vs = S.layers.filter(l => l.type === 'image' && l.video && !l.locked), ok = vs.length >= 2 && slides() === 1 && !S.still;
+  const all = S.layers.filter(l => l.type === 'image' && l.video && !l.locked), vs = all.filter(l => !l.joinOut), ok = all.length >= 2 && slides() === 1 && !S.still;
   const ps = ok ? jointPairs(vs) : [];
-  const key = ok ? vs.map(v => v.id).join() + JSON.stringify(JOIN) + silMode() + ps.map(({ A, B }) => jointKind(B) + (A.end - B.start).toFixed(2) + (B.xin ? B.xin.d : '')).join() : '';
+  const key = ok ? all.map(v => v.id + (v.joinOut ? 'x' : '') + v.name).join() + JSON.stringify(JOIN) + silMode() + ps.map(({ A, B }) => jointKind(B) + (A.end - B.start).toFixed(2) + (B.xin ? B.xin.d : '')).join() : '';
   if (box._k === key) return; box._k = key; box.innerHTML = '';
-  if (ok) box.append(...joinFields(vs, true), ...jointRows(vs));
+  if (ok) box.append(...(vs.length >= 2 ? joinFields(vs, true) : []), ...jointRows(vs), ...joinWho(all));
 }
 const joinRefresh = () => { renderProps(); renderJoinBox(); };
 function renderLayers() {
@@ -15939,6 +15939,16 @@ function jointRows(vs) {
         modeF(k === 'cut' ? 'Sobreposição' : 'Duração', list.map(([v, t]) => [v, t, `${String(v).replace('.', ',')} s`]), list.find(([v]) => Math.abs(v - cur) < .02)?.[0], v => setJoint(A, B, k, v))];
     })])];
 }
+// quem entra no Juntar clipes da coluna da esquerda: desmarque o que deve ficar de fora (a outra metade de uma tela dividida, um vídeo à parte)
+function joinWho(all) {
+  return [h('div', { class:'sil-card' }, [h('div', { class:'sil-head', text:'Quem entra' }),
+    h('p', { class:'hint', text:'Desmarque os vídeos que devem ficar de fora (por exemplo, a outra metade de uma tela dividida). Eles não mudam de lugar.' }),
+    ...[...all].sort((x, y) => x.start - y.start).map(v => {
+      const inp = h('input', { type:'checkbox', checked:!v.joinOut });
+      inp.addEventListener('change', () => { pushUndo(); if (inp.checked) delete v.joinOut; else v.joinOut = true; changed({ layers:true }); joinRefresh(); });
+      return h('label', { class:'check' }, [inp, v.name || 'Vídeo']);
+    })])];
+}
 function joinFields(vs, all) {
   if (vs.length < 2 || slides() > 1 || S.still) return [];
   const keys = ['cut', ...XF_KEYS], nm = k => k === 'cut' ? 'Corte seco' : XFS[k].label;
@@ -15952,7 +15962,7 @@ function joinFields(vs, all) {
     field('Emenda', sel, 'join-k'),
     JOIN.k === 'cut' ? seg('Sobreposição', 'ov', [[0, 'Nenhuma'], [.15, 'Curta'], [.3, 'Média'], [.5, 'Longa']]) : seg('Duração da transição', 'd', [[.3, 'Curta'], [.5, 'Média'], [.9, 'Longa']]),
     h('p', { class:'hint', text:JOIN.k === 'cut' ? 'O clipe seguinte entra um pouco antes do fim do anterior e o som de um cruza com o do outro. A imagem troca seca.' : 'Os clipes se encostam e o som cruza junto com a transição.' }),
-    h('button', { class:'btn sil-go', text:'Juntar clipes', title:'Tira os silêncios e emenda os vídeos escolhidos, um depois do outro', onclick:() => joinClips(all ? S.layers.filter(l => l.type === 'image' && l.video && !l.locked) : vs) })])];
+    h('button', { class:'btn sil-go', text:'Juntar clipes', title:'Tira os silêncios e emenda os vídeos escolhidos, um depois do outro', onclick:() => joinClips(all ? S.layers.filter(l => l.type === 'image' && l.video && !l.locked && !l.joinOut) : vs) })])];
 }
 async function cutSilence(L) {
   const media = L.type === 'audio' ? L.aud : L.video; if (!media) return;

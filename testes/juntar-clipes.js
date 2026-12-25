@@ -103,6 +103,12 @@ const FPS = 10, DUR = 10, TALKS = [[[1, 4], [6, 9]], [[2, 5], [7, 9.5]]];
   await p.locator('#joinBox .sil-card:has(.sil-head:text-is("Emendas")) select').selectOption('dissolve');
   const tr = await p.evaluate(() => { const [A, B] = S.layers.filter(l => l.video).sort((x, y) => x.start - y.start); return { gap:Math.abs(A.end - B.start), xin:B.xin && B.xin.k }; });
   ok(tr.gap < .01 && tr.xin === 'dissolve', 'trocar a emenda para Dissolver encosta os clipes e liga a transição', tr);
+  // quem entra: desmarcar um vídeo o deixa de fora do botão da esquerda
+  ok(await p.locator('#joinBox .sil-card:has(.sil-head:text-is("Quem entra")) input[type=checkbox]').count() === 2, 'a lista "Quem entra" tem uma caixa por vídeo');
+  await p.locator('#joinBox .sil-card:has(.sil-head:text-is("Quem entra")) input[type=checkbox]').nth(1).uncheck();
+  const out = await p.evaluate(() => ({ outN:S.layers.filter(l => l.joinOut).length, btn:!!document.querySelector('#joinBox .sil-go'), rows:document.querySelectorAll('#joinBox select').length }));
+  ok(out.outN === 1 && !out.btn && out.rows === 0, 'com um vídeo de fora sobra 1 só: o botão e as emendas saem', out);
+  await p.locator('#joinBox .sil-card:has(.sil-head:text-is("Quem entra")) input[type=checkbox]').nth(1).check();
   await p.screenshot({ path:path.join(outDir, 'juntar-1.png') });
   await p.evaluate(() => undo()); await p.evaluate(() => undo());
   await b.close();
