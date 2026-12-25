@@ -11830,12 +11830,15 @@ function syncSel() {
     else if (row.dataset.gid) { row.classList.toggle('sel', on(row.dataset.gid)); const c = row.querySelector('.lcell'); if (c) c.classList.toggle('has-sel', hasSel(row.dataset.gid)); }
   }
 }
-// "Juntar clipes" sempre à vista na coluna da esquerda quando o arquivo tem 2 ou mais vídeos: vale para todos eles, sem escolher nada
+// "Juntar clipes" sempre à vista no topo da coluna da direita quando o arquivo tem 2 ou mais vídeos: vale para todos eles, sem escolher nada
 function renderJoinBox() {
-  const box = $('#joinBox'); if (!box) return;
+  const props = $('#props'); if (!props) return;
+  // a seção mora no topo da coluna da direita (elemento próprio, refeito pelo renderProps a cada troca de seleção)
+  const sec = RT.joinSec || (RT.joinSec = h('section', { class:'sec', id:'joinSec' }, [h('h3', { text:'Juntar clipes' }), h('div', { id:'joinBox' })])), box = sec.querySelector('#joinBox');
   const all = S.layers.filter(l => l.type === 'image' && l.video && !l.locked), vs = all.filter(l => !l.joinOut), ok = all.length >= 2 && slides() === 1 && !S.still;
   const ps = ok ? jointPairs(vs) : [];
   const key = ok ? all.map(v => v.id + (v.joinOut ? 'x' : '') + v.name).join() + JSON.stringify(JOIN) + silMode() + ps.map(({ A, B }) => jointKind(B) + (A.end - B.start).toFixed(2) + (B.xin ? B.xin.d : '')).join() : '';
+  if (!ok) sec.remove(); else if (sec.parentNode !== props || props.firstChild !== sec) props.prepend(sec);
   if (box._k === key) return; box._k = key; box.innerHTML = '';
   if (ok) box.append(...(vs.length >= 2 ? joinFields(vs, true) : []), ...jointRows(vs), ...joinWho(all));
 }
@@ -12424,7 +12427,7 @@ function renderTimeline() {
   ruler.append(scale); tl.append(ruler);
   if (S.audio) tl.append(audioRow());
   { const sq = slides() === 1 && !S.still ? seqRow() : null; if (sq) tl.append(sq); }
-  const els = S.layers.filter(L => L.type !== 'bg').reverse();
+  const hid = seqHidden(), els = S.layers.filter(L => L.type !== 'bg' && !hid.has(L.id)).reverse();
   if (!els.length) tl.append(h('div', { class:'tl-empty', text:'Nenhum elemento ainda. Use Adicionar, na coluna da esquerda.' }));
   const groupRow = (gid, depth) => {
     const g = gmeta(gid, true), mem = gleaves(gid), on = grpOn(gid);
@@ -13918,7 +13921,7 @@ function ewFields(L) {
 }
 let propTab = 'anim';
 function renderProps() {
-  const box = $('#props'); box.innerHTML = '';
+  const box = $('#props'); box.innerHTML = ''; renderJoinBox();
   queueMicrotask(popRefresh); // a janelinha de detalhes aberta acha a âncora nova
   let L = selL();
   if (!L) { box.append(h('div', { class:'props-empty', text:'Selecione uma camada.' })); return; }
@@ -15879,7 +15882,7 @@ async function joinClips(vs, o = JOIN) {
   for (let i = 0; i < vs.length; i++) {
     const V = vs[i];
     if (o.sil) { if (bufs[i] && bufs[i].duration > .2) { const r = silenceOne(V, bufs[i]); if (r.err) { if (/silêncio para tirar/.test(r.err)) clean++; else nosil++; } else { cuts += r.n; gone += r.gone / vSpd(V); } } else nosil++; }
-    delete V.xin; for (const a of soundOf(V)) { delete a.afIn; delete a.afOut; }
+    delete V.xin; V.seq = true; for (const a of soundOf(V)) { delete a.afIn; delete a.afOut; }
     const sp = i && cutK ? Math.min(o.ov, vidPlan(V).cyc * .5, vidPlan(vs[i - 1]).cyc * .5) : 0; // sobreposição que cabe nos dois
     V.start = +(t - sp).toFixed(3);
     const need = V.start + vidPlan(V).cyc; if (need > S.duration + .01) setDuration(Math.min(DUR_MAX, Math.ceil(need * 2) / 2));
@@ -15957,7 +15960,7 @@ function joinFields(vs, all) {
   sel.addEventListener('change', () => { JOIN.k = sel.value; joinSave(); joinRefresh(); });
   const seg = (label, key, list) => modeF(label, list.map(([v, n]) => [v, n, `${String(v).replace('.', ',')} s`]), list.find(([v]) => Math.abs(v - JOIN[key]) < .01)?.[0], v => { JOIN[key] = v; joinSave(); joinRefresh(); });
   return [h('div', { class:'sil-card' }, [
-    h('div', { class:'sil-head', text:'Juntar clipes' }),
+    ...(all ? [] : [h('div', { class:'sil-head', text:'Juntar clipes' })]),
     h('p', { class:'hint', text:`Tira os silêncios ${all ? 'de todos os' : 'dos'} ${vs.length} vídeos ${all ? 'da timeline ' : ''}(no modo do Tirar silêncios) e emenda tudo numa linha só, na ordem da timeline.` }),
     modeF('Silêncios', [[true, 'Tirar', 'Cada vídeo passa pelo Tirar silêncios'], [false, 'Manter', 'Só emenda, sem cortar nada']], JOIN.sil, v => { JOIN.sil = v; joinSave(); joinRefresh(); }),
     field('Emenda', sel, 'join-k'),
@@ -16064,7 +16067,7 @@ function videoSelFields() {
   const V = vs.includes(selL()) ? selL() : vs[0];
   return [h('h3', { text:'Vídeos' }),
     h('p', { class:'hint', text:`${vs.length} vídeos escolhidos: a velocidade e o volume valem para todos (o som de cada um acompanha). Corte, pausas e silêncios: escolha um vídeo só.` }),
-    ...joinFields(vs), ...vidSoundAll(vs), ...vidSpeedFields(V, () => {}), splitRow(V)];
+    ...vidSoundAll(vs), ...vidSpeedFields(V, () => {}), splitRow(V)];
 }
 // trocar a imagem/o vídeo de uma camada (painel e barra flutuante)
 async function swapImage(L, f) { const src = await imageSrc(f); pushUndo(); L.src = src; delete L.cut; await getImage(L.src); changed({ props:true }); }
@@ -16098,7 +16101,7 @@ function mediaFields(L) {
     ...(L.video ? (() => { const vs = peersOf(L).filter(o => o.video); if (vs.length < 2) return vidCutFields(L);
       // vários vídeos escolhidos (Shift + clique na timeline): a velocidade vale para todos; corte, pausas e silêncios são de cada um
       return [h('p', { class:'hint', text:`${vs.length} vídeos escolhidos: a velocidade e o volume valem para todos (o som de cada um acompanha). Corte, pausas e silêncios: escolha um vídeo só.` }),
-        ...joinFields(vs), ...vidSoundAll(vs), ...vidSpeedFields(L, () => {}), splitRow(L)]; })() : []),
+        ...vidSoundAll(vs), ...vidSpeedFields(L, () => {}), splitRow(L)]; })() : []),
     L.video ? uploadF('Trocar vídeo', 'video/*', f => swapVideo(L, f)) : uploadF(L.src ? 'Trocar imagem' : 'Enviar imagem', 'image/*', f => swapImage(L, f)),
     cutoutF(L),
     ...(L.video || !L.src ? [] : [(() => { if (L.tint && !L.tintColor) L.tintColor = S.brand.colors[1]; return checkF(L, 'tint', 'Pintar de uma cor só'); })(),
@@ -16211,10 +16214,23 @@ function riseFields(A) {
 }
 // "Sequência": os clipes juntos (Juntar clipes, Importar trecho…) numa linha só no alto da timeline, como a faixa principal de um editor de
 // vídeo. É só uma vista: clicar num pedaço escolhe o clipe e leva a agulha; mover, cortar e emendar continuam nas linhas de cada um
+// os clipes encadeados (vídeos que se encostam, fora os que ficaram de fora do Juntar clipes), em ordem
+function seqChain() {
+  if (slides() > 1 || S.still) return [];
+  const vs = S.layers.filter(l => l.type === 'image' && l.video && l.seq && !l.joinOut && l.visible !== false), chain = []; // l.seq: entrou por Juntar clipes (clipes que só se encostam, como as metades de um Dividir, ficam nas linhas deles)
+  for (const { A, B } of jointPairs(vs)) { if (!chain.includes(A)) chain.push(A); if (!chain.includes(B)) chain.push(B); }
+  return chain;
+}
+// com a Sequência recolhida (o normal) as linhas de cada clipe e do som dele saem da timeline: fica uma linha só, como num editor de vídeo
+function seqHidden() {
+  if (RT.seqOpen) return new Set();
+  const chain = seqChain(), ids = new Set(chain.map(v => v.id));
+  if (chain.length < 2) return ids;
+  for (const l of S.layers) if (l.type === 'audio' && ids.has(l.link)) ids.add(l.id);
+  return ids;
+}
 function seqRow() {
-  const vs = S.layers.filter(l => l.type === 'image' && l.video && !l.joinOut && l.visible !== false);
-  const ps = jointPairs(vs); if (!ps.length) return null;
-  const chain = []; for (const { A, B } of ps) { if (!chain.includes(A)) chain.push(A); if (!chain.includes(B)) chain.push(B); }
+  const chain = seqChain(); if (chain.length < 2) return null;
   const d = S.duration, lane = h('div', { class:'tl-lane tl-seq' });
   chain.forEach((V, i) => {
     const s0 = V.start, e0 = V.end ?? d, pc = x => (x / d * 100).toFixed(3) + '%';
@@ -16223,7 +16239,9 @@ function seqRow() {
     lane.append(seg);
   });
   lane.addEventListener('pointerdown', e => { if (!e.button) tlScrub(e); });
-  return h('div', { class:'tl-row tl-seqrow' }, [h('div', { class:'tl-nm', title:'Os clipes juntos, na ordem' }, [h('span', { class:'dot', style:'background:var(--fg)' }), h('span', { text:'Sequência' })]), lane]);
+  const tg = h('button', { type:'button', class:'btn small seq-tg', text:RT.seqOpen ? 'Recolher' : 'Detalhes', title:RT.seqOpen ? 'Volta a mostrar os clipes numa linha só' : 'Mostra cada clipe e o som dele em linhas separadas, para mover, cortar e emendar',
+    onclick:e => { e.stopPropagation(); RT.seqOpen = !RT.seqOpen; renderTimeline(); } });
+  return h('div', { class:'tl-row tl-seqrow' }, [h('div', { class:'tl-nm', title:'Os clipes juntos, na ordem' }, [h('span', { class:'dot', style:'background:var(--fg)' }), h('span', { text:'Sequência' }), tg]), lane]);
 }
 function audioRow() {
   const A = S.audio, cv2 = h('canvas', { class:'tl-wave' }), lane = h('div', { class:'tl-lane' }, [cv2]);
