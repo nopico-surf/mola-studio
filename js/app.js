@@ -10062,14 +10062,21 @@ async function buildMix(sr = 48000, d = S.duration, sl = null, voice = false) {
     const P = vidPlan(A), len = (b - a) / sp;
     if (P.ps.length) { // com pausas ou cortes secos: um pedaço por trecho que toca, silêncio nas pausas, repetindo a passada como o vídeo
       const v = A.vol ?? 1, once = t1 - t0 <= P.cyc + .01;
+      // transição entre clipes (xfPairs) também com pausas/cortes secos (Juntar clipes): o 1º pedaço começa antes do corte e o último
+      // continua depois, com o resto do arquivo, e os dois cruzam na janela (como no caminho sem cortes, abaixo)
+      const XV = once && V && xfPairs(), xi = XV && XV.n && XV.inn.get(V.id), xo = XV && XV.n && XV.out.get(V.id);
+      const segs = [...P.ps.filter(p => p.at <= b), { at:b, len:0 }];
       for (let c = t0; c < t1 - .01; c += P.cyc) {
         let pos = a, t = c;
-        for (const p of [...P.ps.filter(p => p.at <= b), { at:b, len:0 }]) {
-          const n = (p.at - pos) / sp, e = Math.min(t1, t + n);
+        for (let si = 0; si < segs.length; si++) {
+          const p = segs[si], n = (p.at - pos) / sp, e = Math.min(t1, t + n);
           if (e > t + .005) {
             const s = off.createBufferSource(), g = off.createGain(); s.buffer = buf;
-            g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .005); g.gain.setValueAtTime(v, Math.max(t + .005, e - .01)); g.gain.linearRampToValueAtTime(0, e);
-            s.connect(g); g.connect(vo); s.start(t, bt(pos)); s.stop(e);
+            const pre = xi && si === 0 ? Math.max(0, t0 - xi.t0) : 0, post = xo && si === segs.length - 1 ? Math.max(0, Math.min(d, xo.t1) - e) : 0;
+            let st = t - pre, o0 = bt(pos) - pre; if (o0 < 0) { st -= o0; o0 = 0; } if (st < 0) { o0 -= st; st = 0; }
+            const en = Math.min(d, e + post), up = pre ? t + pre : t + .005, dn = post ? Math.max(up, e - post) : Math.max(t + .005, e - .01);
+            g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(v, up); g.gain.setValueAtTime(v, Math.max(up, dn)); g.gain.linearRampToValueAtTime(0, en);
+            s.connect(g); g.connect(vo); s.start(st, o0); s.stop(en);
           }
           t += n + p.len; pos = p.at + (p.jump || 0); // corte seco: o próximo pedaço começa depois do trecho pulado
         }
@@ -15767,25 +15774,92 @@ function speechRuns(buf, a, b) {
   }
   return out;
 }
+// a conta do "Tirar silêncios" para uma camada (sem aviso nem desfazer; `pre` roda logo antes de mudar a camada).
+// Devolve { n, gone } (cortes feitos, segundos do vídeo que saíram) ou { err } com a frase para mostrar
+function silenceOne(L, buf, pre) {
+  const P0 = vidPlan({ ...L, vSkip:null }), runs = speechRuns(buf, P0.a, Math.min(P0.b, buf.duration));
+  if (!runs) return { err:'Não consegui separar a fala do fundo: o som tem quase o mesmo volume o tempo todo' };
+  if (!runs.length) return { err:'Não achei fala neste trecho' };
+  const a = runs[0][0], b = runs[runs.length - 1][1], sk = [];
+  for (let i = 1; i < runs.length; i++) sk.push({ at:+runs[i - 1][1].toFixed(3), len:+(runs[i][0] - runs[i - 1][1]).toFixed(3) });
+  const gone = (P0.b - P0.a) - (b - a) + sk.reduce((s, x) => s + x.len, 0), n = sk.length + (a > P0.a + .01) + (b < P0.b - .01);
+  if (gone < .2) return { err:'Não achei silêncio para tirar' };
+  if (pre) pre();
+  const loop = vidLoops(L);
+  if (a > 1e-3) L.vIn = +a.toFixed(3); else delete L.vIn;
+  if (b < P0.d - 1e-3) L.vOut = +b.toFixed(3); else delete L.vOut;
+  if (sk.length) L.vSkip = sk; else delete L.vSkip;
+  if (!loop) vidFitEnd(L);
+  return { n, gone };
+}
+/* Juntar clipes (pedido do usuário: jogar vários trechos, o app tira os espaços vazios de cada um e emenda tudo numa linha só, com o fim
+   de uma frase sobrepondo o começo da outra): cada vídeo escolhido passa pelo Tirar silêncios (silenceOne, no modo escolhido) e os clipes
+   ficam um depois do outro na ordem da timeline. Emenda `o.k`:
+   - 'cut' = corte seco com sobreposição `o.ov` (s): o clipe que entra começa `ov` antes do fim do anterior, fica por cima na pilha (a
+     imagem troca ali) e o som de cada um sai/entra suave por `ov` (afOut/afIn, cruzam). ov = 0 é o corte seco puro;
+   - uma transição de XF_KEYS: os clipes se encostam e a transição (B.xin, janela de `o.d` s centrada no corte) mistura imagem e som. */
+const JOIN = (() => { try { return { sil:true, k:'cut', ov:.2, d:.5, ...JSON.parse(localStorage.getItem('mola-join') || '{}') }; } catch (e) { return { sil:true, k:'cut', ov:.2, d:.5 }; } })();
+const joinSave = () => { try { localStorage.setItem('mola-join', JSON.stringify(JOIN)); } catch (e) {} };
+async function joinClips(vs, o = JOIN) {
+  vs = vs.filter(v => v.video && v.type === 'image' && !v.locked);
+  if (vs.length < 2) { toast('Escolha 2 ou mais vídeos (e destrave os bloqueados)'); return; }
+  if (slides() > 1 || S.still) { toast('Juntar clipes vale para um arquivo de vídeo sem carrossel'); return; }
+  vs.sort((x, y) => x.start - y.start || S.layers.indexOf(x) - S.layers.indexOf(y));
+  toast('Juntando os clipes…', 120000);
+  const bufs = []; for (const V of vs) { let b = null; if (o.sil) { try { b = await musicBuffer(V.video); } catch (e) {} } bufs.push(b); }
+  if (vs.some(V => !S.layers.includes(V))) return;
+  pushUndo();
+  const cutK = o.k === 'cut', soundOf = V => S.layers.filter(a => a.type === 'audio' && linkOf(a) === V);
+  let t = vs[0].start, cuts = 0, gone = 0, nosil = 0, last = null;
+  for (let i = 0; i < vs.length; i++) {
+    const V = vs[i];
+    if (o.sil) { if (bufs[i] && bufs[i].duration > .2) { const r = silenceOne(V, bufs[i]); if (r.err) nosil++; else { cuts += r.n; gone += r.gone / vSpd(V); } } else nosil++; }
+    delete V.xin; for (const a of soundOf(V)) { delete a.afIn; delete a.afOut; }
+    const sp = i && cutK ? Math.min(o.ov, vidPlan(V).cyc * .5, vidPlan(vs[i - 1]).cyc * .5) : 0; // sobreposição que cabe nos dois
+    V.start = +(t - sp).toFixed(3);
+    const need = V.start + vidPlan(V).cyc; if (need > S.duration + .01) setDuration(Math.min(DUR_MAX, Math.ceil(need * 2) / 2));
+    vidFitEnd(V); t = V.end;
+    if (i) {
+      if (cutK) {
+        // o que entra fica por cima do que sai (a imagem troca no começo da sobreposição) e os dois sons cruzam nela
+        if (S.layers.indexOf(V) < S.layers.indexOf(last)) stackAbove([V], last.id);
+        if (sp > .01) { for (const a of soundOf(last)) a.afOut = +sp.toFixed(3); for (const a of soundOf(V)) a.afIn = +sp.toFixed(3); }
+      } else if (o.k !== 'none') V.xin = { k:o.k, d:o.d };
+      V.in = 'cut'; V.inDur = 0;
+    }
+    if (i < vs.length - 1) { V.out = 'cut'; V.outDur = 0; }
+    last = V;
+  }
+  const all = new Set(vs.flatMap(V => [V, ...linkPeers(V)]));
+  if (!S.layers.some(L => !all.has(L) && L.type !== 'bg' && !NOBOX(L)) && t < S.duration - .05) setDuration(Math.max(2, +t.toFixed(2))); // nada mais no arquivo: ele acaba onde o último clipe acaba
+  T = clamp(vs[1].start - .3, 0, S.duration); pause(); RT.userSeek = true;
+  changed({ layers:true, props:true }); renderTimeline(); needs = true;
+  toast(`${vs.length} clipes juntos, ${fmtSec(t - vs[0].start)} no total` + (o.sil ? (cuts ? `, ${cuts} ${cuts === 1 ? 'silêncio tirado' : 'silêncios tirados'} (${fmtSec(gone)} a menos)` : ', sem silêncio para tirar') + (nosil ? `. ${nosil} sem som ou sem fala separável` : '') : ''), 8000, UNDO_ACT);
+}
+function joinFields(vs) {
+  if (vs.length < 2 || slides() > 1 || S.still) return [];
+  const keys = ['cut', ...XF_KEYS], nm = k => k === 'cut' ? 'Corte seco' : XFS[k].label;
+  const sel = h('select', { id:'join-k' }, keys.map(k => h('option', { value:k, text:nm(k), selected:JOIN.k === k })));
+  sel.addEventListener('change', () => { JOIN.k = sel.value; joinSave(); renderProps(); });
+  const seg = (label, key, list) => modeF(label, list.map(([v, n]) => [v, n, `${String(v).replace('.', ',')} s`]), list.find(([v]) => Math.abs(v - JOIN[key]) < .01)?.[0], v => { JOIN[key] = v; joinSave(); renderProps(); });
+  return [h('div', { class:'sil-card' }, [
+    h('div', { class:'sil-head', text:'Juntar clipes' }),
+    h('p', { class:'hint', text:`Tira os silêncios dos ${vs.length} vídeos (no modo do Tirar silêncios) e emenda tudo numa linha só, na ordem da timeline.` }),
+    modeF('Silêncios', [[true, 'Tirar', 'Cada vídeo passa pelo Tirar silêncios'], [false, 'Manter', 'Só emenda, sem cortar nada']], JOIN.sil, v => { JOIN.sil = v; joinSave(); renderProps(); }),
+    field('Emenda', sel, 'join-k'),
+    JOIN.k === 'cut' ? seg('Sobreposição', 'ov', [[0, 'Nenhuma'], [.15, 'Curta'], [.3, 'Média'], [.5, 'Longa']]) : seg('Duração da transição', 'd', [[.3, 'Curta'], [.5, 'Média'], [.9, 'Longa']]),
+    h('p', { class:'hint', text:JOIN.k === 'cut' ? 'O clipe seguinte entra um pouco antes do fim do anterior e o som de um cruza com o do outro. A imagem troca seca.' : 'Os clipes se encostam e o som cruza junto com a transição.' }),
+    h('button', { class:'btn sil-go', text:'Juntar clipes', title:'Tira os silêncios e emenda os vídeos escolhidos, um depois do outro', onclick:() => joinClips(vs) })])];
+}
 async function cutSilence(L) {
   const media = L.type === 'audio' ? L.aud : L.video; if (!media) return;
   toast('Procurando os silêncios…', 30000);
   let buf = null; try { buf = await musicBuffer(media); } catch (e) {}
   if (!S.layers.includes(L)) return;
   if (!buf || buf.duration < .2) { toast(L.type === 'audio' ? 'Esse som está vazio' : 'Esse vídeo não tem som para achar os silêncios', 4000); return; }
-  const P0 = vidPlan({ ...L, vSkip:null }), runs = speechRuns(buf, P0.a, Math.min(P0.b, buf.duration));
-  if (!runs) { toast('Não consegui separar a fala do fundo: o som tem quase o mesmo volume o tempo todo', 5000); return; }
-  if (!runs.length) { toast('Não achei fala neste trecho', 4000); return; }
-  const a = runs[0][0], b = runs[runs.length - 1][1], sk = [];
-  for (let i = 1; i < runs.length; i++) sk.push({ at:+runs[i - 1][1].toFixed(3), len:+(runs[i][0] - runs[i - 1][1]).toFixed(3) });
-  const gone = (P0.b - P0.a) - (b - a) + sk.reduce((s, x) => s + x.len, 0), n = sk.length + (a > P0.a + .01) + (b < P0.b - .01);
-  if (gone < .2) { toast('Não achei silêncio para tirar', 4000); return; }
-  pushUndo();
   const loop = vidLoops(L), end0 = L.end ?? S.duration, whole = L.type === 'image' && L.start < .05 && end0 > S.duration - .05; // fundo/forma com vídeo não mexem no arquivo
-  if (a > 1e-3) L.vIn = +a.toFixed(3); else delete L.vIn;
-  if (b < P0.d - 1e-3) L.vOut = +b.toFixed(3); else delete L.vOut;
-  if (sk.length) L.vSkip = sk; else delete L.vSkip;
-  if (!loop) vidFitEnd(L);
+  const r = silenceOne(L, buf, pushUndo); if (r.err) { toast(r.err, 5000); return; }
+  const { n, gone } = r;
   // o vídeo era o arquivo inteiro (um corte, por exemplo) e nada começa depois: o arquivo acaba junto com ele
   const mates = new Set([L, ...linkPeers(L)]), e1 = L.end ?? S.duration;
   if (whole && !loop && slides() === 1 && !S.still && e1 < S.duration - .05 && !S.layers.some(o => !mates.has(o) && o.type !== 'bg' && o.start > e1 - .05)) setDuration(Math.max(.5, +e1.toFixed(2)));
@@ -15876,7 +15950,7 @@ function videoSelFields() {
   const V = vs.includes(selL()) ? selL() : vs[0];
   return [h('h3', { text:'Vídeos' }),
     h('p', { class:'hint', text:`${vs.length} vídeos escolhidos: a velocidade e o volume valem para todos (o som de cada um acompanha). Corte, pausas e silêncios: escolha um vídeo só.` }),
-    ...vidSoundAll(vs), ...vidSpeedFields(V, () => {}), splitRow(V)];
+    ...joinFields(vs), ...vidSoundAll(vs), ...vidSpeedFields(V, () => {}), splitRow(V)];
 }
 // trocar a imagem/o vídeo de uma camada (painel e barra flutuante)
 async function swapImage(L, f) { const src = await imageSrc(f); pushUndo(); L.src = src; delete L.cut; await getImage(L.src); changed({ props:true }); }
@@ -15910,7 +15984,7 @@ function mediaFields(L) {
     ...(L.video ? (() => { const vs = peersOf(L).filter(o => o.video); if (vs.length < 2) return vidCutFields(L);
       // vários vídeos escolhidos (Shift + clique na timeline): a velocidade vale para todos; corte, pausas e silêncios são de cada um
       return [h('p', { class:'hint', text:`${vs.length} vídeos escolhidos: a velocidade e o volume valem para todos (o som de cada um acompanha). Corte, pausas e silêncios: escolha um vídeo só.` }),
-        ...vidSoundAll(vs), ...vidSpeedFields(L, () => {}), splitRow(L)]; })() : []),
+        ...joinFields(vs), ...vidSoundAll(vs), ...vidSpeedFields(L, () => {}), splitRow(L)]; })() : []),
     L.video ? uploadF('Trocar vídeo', 'video/*', f => swapVideo(L, f)) : uploadF(L.src ? 'Trocar imagem' : 'Enviar imagem', 'image/*', f => swapImage(L, f)),
     cutoutF(L),
     ...(L.video || !L.src ? [] : [(() => { if (L.tint && !L.tintColor) L.tintColor = S.brand.colors[1]; return checkF(L, 'tint', 'Pintar de uma cor só'); })(),
