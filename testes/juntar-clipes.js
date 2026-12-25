@@ -109,6 +109,41 @@ const FPS = 10, DUR = 10, TALKS = [[[1, 4], [6, 9]], [[2, 5], [7, 9.5]]];
   const out = await p.evaluate(() => ({ outN:S.layers.filter(l => l.joinOut).length, btn:!!document.querySelector('#joinBox .sil-go'), rows:document.querySelectorAll('#joinBox select').length }));
   ok(out.outN === 1 && !out.btn && out.rows === 0, 'com um vídeo de fora sobra 1 só: o botão e as emendas saem', out);
   await p.locator('#joinBox .sil-card:has(.sil-head:text-is("Quem entra")) input[type=checkbox]').nth(1).check();
+  // linha "Sequência": os clipes juntos numa faixa só no alto da timeline; clicar num pedaço escolhe o clipe
+  await p.evaluate(() => { RT.picks = new Set(); RT.selected = null; renderTimeline(); });
+  const segs = await p.locator('#tl .tl-seqrow .tl-seg').count();
+  ok(segs === 2, 'a timeline tem uma linha "Sequência" com um pedaço por clipe', segs);
+  const geo = await p.evaluate(() => { const r = [...document.querySelectorAll('#tl .tl-seqrow .tl-seg')].map(e => e.getBoundingClientRect()), top = [...document.querySelectorAll('#tl .tl-seqrow .tl-seg')].map(e => e.getBoundingClientRect().top); return { sameTop:Math.abs(top[0] - top[1]) < 1, order:r[0].left < r[1].left }; });
+  ok(geo.sameTop && geo.order, 'os pedaços ficam lado a lado na mesma linha', geo);
+  await p.locator('#tl .tl-seqrow .tl-seg').nth(1).click();
+  const sel = await p.evaluate(() => { const vs = S.layers.filter(l => l.video).sort((x, y) => x.start - y.start); return RT.selected === vs[1].id; });
+  ok(sel, 'clicar no 2º pedaço escolhe o 2º clipe', sel);
+  // clipes que NÃO estavam em sequência: fora de ordem e com vãos, depois empilhados no mesmo instante
+  const state = () => p.evaluate(() => { const vs = S.layers.filter(l => l.video).sort((x, y) => x.start - y.start), au = v => S.layers.find(l => l.type === 'audio' && l.link === v.id);
+    return { names:vs.map(v => v.name), starts:vs.map(v => +v.start.toFixed(2)), ends:vs.map(v => +v.end.toFixed(2)), async:vs.every(v => Math.abs(au(v).start - v.start) < .01 && Math.abs(au(v).end - v.end) < .01), dur:S.duration, xin:vs.map(v => !!v.xin) }; });
+  const scatter = (sa, sb) => p.evaluate(({ sa, sb }) => { const [A, B] = S.layers.filter(l => l.video).sort((x, y) => x.name < y.name ? -1 : 1); // A = juntar-0, B = juntar-1
+    setDuration(40); for (const [V, st] of [[A, sa], [B, sb]]) { delete V.vIn; delete V.vOut; delete V.vSkip; delete V.xin; V.start = st; V.end = Math.min(40, st + 10); }
+    for (const au of S.layers.filter(l => l.type === 'audio')) { delete au.afIn; delete au.afOut; }
+    changed({ layers:true, props:true }); renderTimeline(); renderLayers(); }, { sa, sb });
+  await p.locator('#joinBox select#join-k').selectOption('cut');
+  await scatter(20, 3); // o 2º arquivo vem primeiro na timeline, com um vão grande entre eles
+  const s0 = await state();
+  ok(s0.starts[1] - s0.ends[0] > 5, 'ponto de partida: fora de ordem e com vão de mais de 5 s', s0);
+  await p.locator('#joinBox .sil-go').click();
+  await p.waitForFunction(() => { const vs = S.layers.filter(l => l.video).sort((x, y) => x.start - y.start); return vs[1].start - vs[0].end < .05 && vs[0].vIn > 0; }, null, { timeout:20000 });
+  const s1 = await state();
+  ok(s1.names[0] === 'juntar-1' && s1.names[1] === 'juntar-0', 'fora de ordem: a ordem da timeline (quem começa antes) é respeitada', s1);
+  ok(Math.abs(s1.starts[1] - (s1.ends[0] - .2)) < .02, 'o vão sumiu: o 2º entra 0,2 s antes do fim do 1º', s1);
+  ok(s1.async, 'o som de cada clipe acompanha o vídeo depois de mover', s1);
+  ok(s1.starts[0] >= 2.9 && s1.starts[0] <= 3.1, 'o primeiro fica onde estava (3 s)', s1);
+  await scatter(0, 0); // empilhados no mesmo instante
+  await p.locator('#joinBox .sil-go').click();
+  await p.waitForFunction(() => { const vs = S.layers.filter(l => l.video).sort((x, y) => x.start - y.start); return vs[1].start > vs[0].start + 1 && vs[0].vIn > 0; }, null, { timeout:20000 });
+  const s2 = await state();
+  ok(s2.starts[1] > s2.starts[0] + 1 && Math.abs(s2.starts[1] - (s2.ends[0] - .2)) < .02 && s2.async, 'empilhados no mesmo instante: viram um depois do outro, com a sobreposição', s2);
+  await p.evaluate(() => { RT.picks = new Set(); RT.selected = null; renderTimeline(); });
+  ok(await p.locator('#tl .tl-seqrow .tl-seg').count() === 2, 'a linha Sequência mostra os dois depois de juntar os empilhados');
+  await p.screenshot({ path:path.join(outDir, 'juntar-2.png') });
   await p.screenshot({ path:path.join(outDir, 'juntar-1.png') });
   await p.evaluate(() => undo()); await p.evaluate(() => undo());
   await b.close();

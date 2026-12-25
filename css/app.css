@@ -1018,3 +1018,8 @@ body.nf-scrub,body.nf-scrub *{cursor:ew-resize !important;user-select:none}
 .tl-nm .gic{display:none} /* na timeline o nome do frame precisa do espaço: a seta e a contagem bastam */
 /* Adicionar em grupos: o primeiro título não precisa de respiro em cima */
 .adds>.adds-sub:first-child{padding-top:0}
+
+/* Sequência: os clipes juntos numa linha só (vista; seqRow) */
+.tl-seq .tl-seg{position:absolute;top:4px;bottom:4px;box-sizing:border-box;display:flex;align-items:center;padding:0 8px;min-width:6px;overflow:hidden;border:1px solid var(--line-2);border-radius:5px;background:var(--raised-2);color:var(--fg);font-size:11px;cursor:pointer;opacity:.92}
+.tl-seq .tl-seg span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tl-seq .tl-seg.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 22%,var(--raised-2))}

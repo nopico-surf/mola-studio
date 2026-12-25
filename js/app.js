@@ -12423,6 +12423,7 @@ function renderTimeline() {
   if (S.sdur && !S.still) for (let s = 0; s < slides(); s++) { const e = slideDur(s); if (e > 0 && e < d - .01) scale.append(h('s', { class:'tl-send', style:`left:${(e / d * 100).toFixed(3)}%`, title:`Fim de ${slideName(s)} (${fmtSec(e)})`, "data-n":`slide ${s + 1}` })); }
   ruler.append(scale); tl.append(ruler);
   if (S.audio) tl.append(audioRow());
+  { const sq = slides() === 1 && !S.still ? seqRow() : null; if (sq) tl.append(sq); }
   const els = S.layers.filter(L => L.type !== 'bg').reverse();
   if (!els.length) tl.append(h('div', { class:'tl-empty', text:'Nenhum elemento ainda. Use Adicionar, na coluna da esquerda.' }));
   const groupRow = (gid, depth) => {
@@ -16207,6 +16208,22 @@ function riseFields(A) {
       onclick:() => { pushUndo(); A.riseAt = here(); changed(); again(); redraw(); } })]),
     rangeF(A, 'riseDur', 'Duração da subida', .1, 6, .05, v => fmtSec(v), opt('riseDur', RISE_DEF.dur)),
     h('p', { class:'hint', text:`${lay ? 'O som' : 'A música'} fica no "Volume antes" até o momento marcado e sobe suave até o Volume. Toca na prévia e sai no MP4.` })];
+}
+// "Sequência": os clipes juntos (Juntar clipes, Importar trecho…) numa linha só no alto da timeline, como a faixa principal de um editor de
+// vídeo. É só uma vista: clicar num pedaço escolhe o clipe e leva a agulha; mover, cortar e emendar continuam nas linhas de cada um
+function seqRow() {
+  const vs = S.layers.filter(l => l.type === 'image' && l.video && !l.joinOut && l.visible !== false);
+  const ps = jointPairs(vs); if (!ps.length) return null;
+  const chain = []; for (const { A, B } of ps) { if (!chain.includes(A)) chain.push(A); if (!chain.includes(B)) chain.push(B); }
+  const d = S.duration, lane = h('div', { class:'tl-lane tl-seq' });
+  chain.forEach((V, i) => {
+    const s0 = V.start, e0 = V.end ?? d, pc = x => (x / d * 100).toFixed(3) + '%';
+    const seg = h('div', { class:'tl-seg' + (isPicked(V.id) ? ' on' : ''), style:`left:${pc(s0)};width:${pc(e0 - s0)};z-index:${i + 1}`, title:`${i + 1}. ${V.name}: ${s0.toFixed(1)}s a ${e0.toFixed(1)}s` }, [h('span', { text:`${i + 1} · ${V.name}` })]);
+    seg.addEventListener('pointerdown', e => { if (e.button) return; e.stopPropagation(); select(V.id, true); tlScrub(e); });
+    lane.append(seg);
+  });
+  lane.addEventListener('pointerdown', e => { if (!e.button) tlScrub(e); });
+  return h('div', { class:'tl-row tl-seqrow' }, [h('div', { class:'tl-nm', title:'Os clipes juntos, na ordem' }, [h('span', { class:'dot', style:'background:var(--fg)' }), h('span', { text:'Sequência' })]), lane]);
 }
 function audioRow() {
   const A = S.audio, cv2 = h('canvas', { class:'tl-wave' }), lane = h('div', { class:'tl-lane' }, [cv2]);
