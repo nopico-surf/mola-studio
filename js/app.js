@@ -15875,10 +15875,10 @@ async function joinClips(vs, o = JOIN) {
   if (vs.some(V => !S.layers.includes(V))) return;
   pushUndo();
   const cutK = o.k === 'cut', soundOf = V => S.layers.filter(a => a.type === 'audio' && linkOf(a) === V);
-  let t = vs[0].start, cuts = 0, gone = 0, nosil = 0, last = null;
+  let t = vs[0].start, cuts = 0, gone = 0, nosil = 0, clean = 0, last = null;
   for (let i = 0; i < vs.length; i++) {
     const V = vs[i];
-    if (o.sil) { if (bufs[i] && bufs[i].duration > .2) { const r = silenceOne(V, bufs[i]); if (r.err) nosil++; else { cuts += r.n; gone += r.gone / vSpd(V); } } else nosil++; }
+    if (o.sil) { if (bufs[i] && bufs[i].duration > .2) { const r = silenceOne(V, bufs[i]); if (r.err) { if (/silêncio para tirar/.test(r.err)) clean++; else nosil++; } else { cuts += r.n; gone += r.gone / vSpd(V); } } else nosil++; }
     delete V.xin; for (const a of soundOf(V)) { delete a.afIn; delete a.afOut; }
     const sp = i && cutK ? Math.min(o.ov, vidPlan(V).cyc * .5, vidPlan(vs[i - 1]).cyc * .5) : 0; // sobreposição que cabe nos dois
     V.start = +(t - sp).toFixed(3);
@@ -15899,7 +15899,7 @@ async function joinClips(vs, o = JOIN) {
   if (!S.layers.some(L => !all.has(L) && L.type !== 'bg' && !NOBOX(L)) && t < S.duration - .05) setDuration(Math.max(2, +t.toFixed(2))); // nada mais no arquivo: ele acaba onde o último clipe acaba
   T = clamp(vs[1].start - .3, 0, S.duration); pause(); RT.userSeek = true;
   changed({ layers:true, props:true }); renderTimeline(); needs = true;
-  toast(`${vs.length} clipes juntos, ${fmtSec(t - vs[0].start)} no total` + (o.sil ? (cuts ? `, ${cuts} ${cuts === 1 ? 'silêncio tirado' : 'silêncios tirados'} (${fmtSec(gone)} a menos)` : ', sem silêncio para tirar') + (nosil ? `. ${nosil} sem som ou sem fala separável` : '') : ''), 8000, UNDO_ACT);
+  toast(`${vs.length} clipes juntos, ${fmtSec(t - vs[0].start)} no total` + (o.sil ? (cuts ? `, ${cuts} ${cuts === 1 ? 'silêncio tirado' : 'silêncios tirados'} (${fmtSec(gone)} a menos)` : ', sem silêncio para tirar') + (clean ? `. ${clean} já estavam sem silêncio` : '') + (nosil ? `. ${nosil} sem som ou sem fala separável (ficaram como estavam)` : '') : ''), 8000, UNDO_ACT);
 }
 /* Emendas (pedido do usuário: juntar tudo com um botão e depois ver, emenda por emenda, onde quer sobreposição ou transição): cada par de
    clipes seguidos que se encostam (o 2º começa entre 0,65 s antes e 0,12 s depois do fim do 1º) é uma emenda. setJoint troca o tipo e a
