@@ -231,6 +231,8 @@ input[type=text]:focus,input[type=number]:focus,select:focus,textarea:focus{bord
 .tl-bar.lift{z-index:2;box-shadow:0 6px 16px rgba(0,0,0,.55)}
 .tl-row.moving>.tl-nm{opacity:.45}
 .tl-row.moving .tl-bar:not(.lift){opacity:.35}
+.tl-marq{position:absolute;z-index:5;pointer-events:none;border:1px solid var(--accent);background:var(--accent-soft);border-radius:2px}
+.tl.marq{user-select:none}
 .tl-drop{position:absolute;left:0;right:0;height:2px;margin-top:-1px;background:var(--accent);pointer-events:none;z-index:4}
 .tl-drop[hidden]{display:none}
 .tl-drop.in{left:22px}
