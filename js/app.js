@@ -6163,7 +6163,9 @@ function drawOverlays() {
     }
     // slide selecionado pelo nome: contorno da seleção em volta dele (some ao escolher um elemento)
     const sl = selL(), sp = RT.slidePick;
-    if (sp != null && sp < slides() && (!sl || sl.type === 'bg')) { ctx.lineWidth = 2 * px; ctx.strokeStyle = uiC('sel'); ctx.strokeRect(sp * W(), 0, W(), H()); }
+    const ps = pickedSlides();
+    if (ps) { ctx.lineWidth = 2 * px; ctx.strokeStyle = uiC('sel'); for (const i of ps) ctx.strokeRect(i * W(), 0, W(), H()); }
+    else if (sp != null && sp < slides() && (!sl || sl.type === 'bg')) { ctx.lineWidth = 2 * px; ctx.strokeStyle = uiC('sel'); ctx.strokeRect(sp * W(), 0, W(), H()); }
     // arrastando o nome de um slide: o slide fica apagado e uma linha mostra onde ele vai entrar
     const sd = RT.slideDrag;
     if (sd && sd.to != null) {
@@ -6399,9 +6401,15 @@ function stagePt(ev) { const r = cv.getBoundingClientRect(); return { x:(ev.clie
 // clicar em "Slide N" (acima do quadro) escolhe tudo que está nele; com Shift soma ou tira outro slide, então o que for mudado vale para todos os escolhidos
 function selectSlides(list) {
   const set = new Set(list), ls = S.layers.filter(l => l.type !== 'bg' && !NOBOX(l) && l.visible && !l.locked && set.has(slideAt(posOf(l).x * W())));
-  RT.slidePicks = set; if (!ls.length) { toast('Nenhum elemento nesse slide.'); return; }
-  RT.picks = new Set(ls.map(l => l.id)); RT.selected = ls[ls.length - 1].id; RT.itemPicks = RT.picks;
-  renderLayers(); renderProps(); needs = true;
+  RT.slidePicks = set;
+  if (!ls.length) { selectBg(); RT.slide = list[list.length - 1]; RT.slidePicksRef = RT.picks; updDur(true); needs = true; return; } // slides vazios também entram (a duração vale para todos)
+  RT.picks = new Set(ls.map(l => l.id)); RT.selected = ls[ls.length - 1].id; RT.itemPicks = RT.picks; RT.slidePicksRef = RT.picks;
+  renderLayers(); renderProps(); updDur(true); needs = true;
+}
+// slides escolhidos com Shift pelos nomes (só enquanto a seleção for a que eles fizeram)
+function pickedSlides() {
+  if (slides() < 2 || !RT.slidePicks || RT.slidePicks.size < 2 || RT.picks !== RT.slidePicksRef) return null;
+  const l = [...RT.slidePicks].filter(i => i < slides()).sort((a, b) => a - b); return l.length > 1 ? l : null;
 }
 function selectAllSlides() { selectSlides([...Array(slides()).keys()]); }
 $('#stageBox').addEventListener('pointerdown', ev => {
@@ -6413,8 +6421,9 @@ $('#stageBox').addEventListener('pointerdown', ev => {
   if (ls >= 0) {
     ev.stopImmediatePropagation(); ev.preventDefault();
     if (ev.shiftKey) {
-      const cur = new Set(RT.slidePicks || []);
+      const cur = new Set(pickedSlides() || (RT.slidePick != null ? [RT.slidePick] : [curSlide()]));
       cur.has(ls) ? cur.delete(ls) : cur.add(ls); if (!cur.size) cur.add(ls);
+      RT.slidePick = null;
       RT.slide = ls; selectSlides([...cur]);
     } else { RT.slidePicks = null; pickSlide(ls); slideDragStart(ev, ls); } // arrastar o nome reorganiza
     return;
@@ -14885,11 +14894,12 @@ function durNote(raw, v) {
 // campo Duração: no carrossel é a do slide atual (o do elemento escolhido, senão o último clicado)
 function updDur(force) {
   const el = $('#dur'), car = slides() > 1, si = curSlide();
-  const key = [car, si, S.still, S.duration, S.sdur ? S.sdur.join(',') : '', S.snames ? S.snames.join('\u0001') : ''].join('|');
+  const ps = car ? pickedSlides() : null;
+  const key = [car, si, ps ? ps.join('.') : '', S.still, S.duration, S.sdur ? S.sdur.join(',') : '', S.snames ? S.snames.join('\u0001') : ''].join('|');
   if (!force && (RT.durKey === key || document.activeElement === el)) return;
   RT.durKey = key;
   el.value = durF(car ? slideDur(si) : S.still ? 0 : S.duration);
-  $('#durL').textContent = car ? (S.snames && S.snames[si] ? `Duração · ${slideName(si)}` : `Duração do slide ${si + 1}`) : 'Duração';
+  $('#durL').textContent = ps ? `Duração · ${ps.length} slides` : car ? (S.snames && S.snames[si] ? `Duração · ${slideName(si)}` : `Duração do slide ${si + 1}`) : 'Duração';
   el.closest('label').title = car ? `Cada slide tem a sua duração. 0 = este slide é uma imagem (sai em PNG); os outros continuam como estão`
     : '0 = imagem estática: sem animação, sem timeline, exporta PNG';
 }
@@ -14897,15 +14907,18 @@ function updDur(force) {
 // os elementos dos outros slides ficam onde estão. Todos em 0 = o arquivo vira imagem estática (S.still)
 function setSlideDur(i, v) {
   const n = slides(); v = v > 0 ? clamp(v, 2, DUR_MAX) : 0;
-  const was = slideDur(i); if (v === was) return;
+  const list = Array.isArray(i) ? i : [i]; i = list[0];
+  if (list.every(k => slideDur(k) === v)) return;
+  const was = slideDur(i);
   pushUndo(); pause();
   const D0 = S.duration, still0 = !!S.still, d = (S.sdur || []).slice(0, n);
   for (let k = 0; k < n; k++) d[k] = slideDur(k);
-  d[i] = v;
+  for (const k of list) d[k] = v;
   const vids = d.slice(0, n).filter(x => x > 0), D = vids.length ? Math.max(...vids) : D0;
   for (const L of S.layers) {
-    if (L.type !== 'bg' && !NOBOX(L) && v > 0 && slideOfL(L) === i) {
-      if (L.end > v) L.end = v; else if (L.end == null || L.end >= (was || D0) - .01) L.end = endTo(L, v);
+    if (L.type !== 'bg' && !NOBOX(L) && v > 0 && list.includes(slideOfL(L))) {
+      const wasL = slideDur(slideOfL(L));
+      if (L.end > v) L.end = v; else if (L.end == null || L.end >= (wasL || D0) - .01) L.end = endTo(L, v);
       if (L.start > v - .3) L.start = Math.max(0, v - .3);
     } else if (L.type === 'bg' || NOBOX(L)) { if (L.end > D) L.end = D; else if (L.end == null || L.end >= D0 - .01) L.end = endTo(L, D); if (L.start > D - .3) L.start = Math.max(0, D - .3); }
     else { if (L.end == null || L.end > D) L.end = Math.min(L.end ?? D0, D); if (L.start > D - .3) L.start = Math.max(0, D - .3); }
@@ -14917,7 +14930,7 @@ function setSlideDur(i, v) {
   if (!!S.still !== still0) { if (S.still && propTab === 'anim') propTab = 'style'; RT.layout.clear(); renderAdds(); }
   RT.layout.clear(); renderFormats(); updDur(true); changed({ props:true, layers:true });
   toast(S.still ? 'Todos os slides são imagem: o arquivo virou imagem estática. Digite uma duração num slide para ele voltar a ser vídeo'
-    : v === 0 ? `Slide ${i + 1} agora é imagem: tudo nele aparece junto e parado e ele sai em PNG` : `Slide ${i + 1}: ${fmtSec(v)}${D !== D0 ? ` · a timeline vai até ${fmtSec(D)}` : v < D ? ` · a timeline continua em ${fmtSec(D)}, a do slide mais longo` : ''}`, 4500, UNDO_ACT);
+    : list.length > 1 ? `${list.length} slides: ${v ? fmtSec(v) : 'imagem'}${D !== D0 ? ` · a timeline vai até ${fmtSec(D)}` : ''}` : v === 0 ? `Slide ${i + 1} agora é imagem: tudo nele aparece junto e parado e ele sai em PNG` : `Slide ${i + 1}: ${fmtSec(v)}${D !== D0 ? ` · a timeline vai até ${fmtSec(D)}` : v < D ? ` · a timeline continua em ${fmtSec(D)}, a do slide mais longo` : ''}`, 4500, UNDO_ACT);
 }
 function setMargin() {
   const n = id => clamp(parseFloat($('#' + id).value) || 0, 0, 800);
@@ -14945,7 +14958,7 @@ $('#dur').addEventListener('keydown', e => {
 });
 $('#dur').addEventListener('change', e => {
   const v = durParse(e.target.value);
-  if (slides() > 1) { if (v >= 0) setSlideDur(curSlide(), v); durNote(e.target.value, v); updDur(true); return; }
+  if (slides() > 1) { if (v >= 0) setSlideDur(pickedSlides() || curSlide(), v); durNote(e.target.value, v); updDur(true); return; }
   durNote(e.target.value, v);
   if (v === 0) setStill(true);
   else if (v > 0) {
