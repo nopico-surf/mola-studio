@@ -12681,7 +12681,7 @@ function tlDragGroup(e, gid, bar, mode) {
         vid0:new Map(ls.filter(q => (q.type === 'image' && q.video) || q.type === 'audio').map(q => [q, vidSnap(q, d)])) });
     }
   }
-  const x0 = e.clientX, y0 = e.clientY, grid = v => Math.round(v * 10) / 10, r3 = v => Math.round(v * 1000) / 1000, MIN = .3;
+  const x0 = e.clientX, y0 = e.clientY, grid = v => Math.round(v * fps()) / fps(), r3 = v => Math.round(v * 1000) / 1000, MIN = .3;
   const pts = [0, d, T, ...extraSnaps()]; for (const q of S.layers) if (!mem.includes(q) && !others.includes(q) && q.type !== 'bg') pts.push(q.start, q.end ?? d);
   // vídeo (e som de vídeo) no grupo: as bordas do grupo cortam o vídeo como as da barra dele (vidTrim), em vez de só esticar o
   // tempo (a barra passava do trecho e o vídeo voltava ao começo no fim, reclamação do usuário). Quem começa junto com o grupo
@@ -12704,7 +12704,7 @@ function tlDragGroup(e, gid, bar, mode) {
   const near = v => { let b = null; for (const p of pts) if (Math.abs(p - v) <= tol && (b === null || Math.abs(p - v) < Math.abs(b - v))) b = p; return b; };
   const lane = bar.parentElement, tip = h('div', { class:'tl-tip' }), guide = h('div', { class:'tl-snap', hidden:true });
   lane.append(tip); g.tl.append(guide);
-  const fmtS = v => v.toFixed(1).replace('.', ',') + 's';
+  const fmtS = v => v.toFixed(2).replace(".", ",") + "s";
   let moved = false, axis = null, stk = null;
   const apply = (o, s0, e0, s, en) => {
     const k = (en - s) / (e0 - s0);
@@ -12778,7 +12778,7 @@ function tlDrag(e, L, bar, mode) {
   const grp = isPicked(L.id) ? freePicked().filter(o => o !== L).map(o => ({ o, s:o.start, e:o.end })) : [];
   const linked = linkPeers(L).filter(o => !grp.some(q => q.o === o)); // vídeo e o som dele andam e cortam juntos (na ordem, não)
   for (const o of linked) grp.push({ o, s:o.start, e:o.end });
-  const d = S.duration, s0 = L.start, e0 = L.end ?? d, end0 = L.end, x0 = e.clientX, y0 = e.clientY, grid = v => Math.round(v * 10) / 10, MIN = .3;
+  const d = S.duration, s0 = L.start, e0 = L.end ?? d, end0 = L.end, x0 = e.clientX, y0 = e.clientY, grid = v => Math.round(v * fps()) / fps(), MIN = .3;
   // vídeo (e som de vídeo): as bordas cortam o vídeo (vidTrim); a esquerda não passa do começo do vídeo
   const vid0 = new Map([L, ...grp.map(q => q.o)].filter(o => (o.type === 'image' && o.video) || o.type === 'audio').map(o => [o, vidSnap(o, d)]));
   const sMin = o => { const v = vid0.get(o); return v ? Math.max(0, v.s - v.a / v.sp) : 0; };
@@ -12792,7 +12792,7 @@ function tlDrag(e, L, bar, mode) {
   const near = v => { let best = null; for (const p of pts) if (Math.abs(p - v) <= tol && (best === null || Math.abs(p - v) < Math.abs(best - v))) best = p; return best; };
   const lane = bar.parentElement, tip = h('div', { class:'tl-tip' }), guide = h('div', { class:'tl-snap', hidden:true });
   lane.append(tip); g.tl.append(guide);
-  const fmtS = v => v.toFixed(1).replace('.', ',') + 's';
+  const fmtS = v => v.toFixed(2).replace(".", ",") + "s";
   let moved = false, axis = null, stk = null;
   const show = (hit) => {
     placeBar(bar, L);
