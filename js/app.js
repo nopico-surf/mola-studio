@@ -6829,6 +6829,12 @@ function selUnion() {
   // vários frames com layout escolhidos (os cartões de uma coluna): a caixa leva a caixa de cada frame (com o espaço interno), não só o texto de dentro
   const boxes = ls.map(o => o._bounds);
   for (const g of selFrames()) { const r = flowOf(g) && flowNow(g); if (r && r.box) boxes.push({ x:r.box.x0, y:r.box.y0, w:r.box.x1 - r.box.x0, h:r.box.y1 - r.box.y0 }); }
+  // grupo solto (sem layout) com cartões pintados dentro: o fundo de cada frame inteiro escolhido também conta (senão a caixa pegava só o texto e o ícone)
+  const pk = new Set(ls.map(o => o.id));
+  for (const g of Object.keys(S.groups || {})) {
+    if (!flowOf(g)) continue; const lv = gleaves(g); if (!lv.length || !lv.every(l => pk.has(l.id))) continue;
+    const b = frameRect(g); if (b) boxes.push({ x:b.x, y:b.y, w:b.w, h:b.h });
+  }
   return { ...unionBox(boxes), ls, rg:wholeGroup() };
 }
 // Oito alças em todo elemento (e na seleção de vários): canto = escala tudo de uma vez a partir do canto oposto; lado = depende do tipo
