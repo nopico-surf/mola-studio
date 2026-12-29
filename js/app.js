@@ -421,7 +421,7 @@ function adaptLayout() {
   if (RT.adapting) return out;
   // as caixas do principal são medidas COMO o principal (largura, margem, slide e quebra de texto dele): com o formato livre de outra
   // largura, medir com o formato aberto dava caixas erradas
-  const cur = S.format; RT.adapting = true; S.format = bf;
+  const cur = S.format; RT.adapting = true; S.format = bf; fmtSync();
   try {
     for (const L of S.layers) {
       if (L.type === 'bg' || NOBOX(L) || tpLink(L)) continue; // texto que segue uma forma fica onde a forma ficar
@@ -430,7 +430,7 @@ function adaptLayout() {
       all.push({ L, vis:shownAt(L, cur), ...r, hs:holdSpan(L), s0:slideAt(r.l + 1), s1:slideAt(r.r - 1), sl:slideAt(r.cx), M:areaAt(r.cx), edge:up && dn ? 'cover' : up ? 'top' : dn ? 'bottom' : null,
         stretch:!L.rot && ((L.type === 'image' && L.mask === 'rect') || (L.type === 'shape' && L.kind === 'rect')) });
     }
-  } finally { S.format = cur; RT.adapting = false; }
+  } finally { S.format = cur; RT.adapting = false; fmtSync(); }
   // grupo (sem layout automático) = uma composição só: entra nas contas como um bloco rígido e os itens andam e escalam juntos.
   // Sem isso um SVG importado (disco, anéis, cada letra = uma forma) se desmontava: cada forma era tratada como foto,
   // encolhia e se apoiava na margem sozinha. Grupo com foto ou com algo que sangra pela borda segue item por item.
@@ -705,8 +705,85 @@ function setShown(ls, on) {
     delete f.off; if (!Object.keys(f).length) delete l.fpos[S.format]; if (!Object.keys(l.fpos).length) delete l.fpos;
   }
 }
+/* qualquer alteração fora do principal fica só naquele formato (pedido do usuário: "o layout se adapta sozinho, mas o que eu
+   alterar fica específico"). As camadas e os grupos guardam o valor do PRINCIPAL e, em o.ov[formato], só o que foi mudado ali.
+   Com o formato aberto, fmtSync põe os valores dele nos próprios objetos (o editor inteiro continua lendo e escrevendo L.cor,
+   L.size…); voltando ao principal, o que mudou vai para o.ov. toJSON faz salvar, desfazer e copiar verem sempre principal + ov.
+   Fora disso (OV_SKIP): posição (fpos), visibilidade (fpos.off), tempo, vídeo e som, que têm caminho próprio ou valem para todos */
+const OV_SKIP = new Set(['id', 'type', 'role', 'grp', 'name', 'comp', 'x', 'y', 'fpos', 'ov', 'fsz', 'fszF', 'visible', 'locked', 'flowEnter', 'enter', 'start', 'end',
+  'links', 'link', 'sync', 'vIn', 'vOut', 'vPause', 'vSkip', 'vSpeed', 'vdur', 'video', 'aud', 'peaks', 'pkS', 'capt', 'svg', 'tpRef', 'tpPts', 'tpClosed', 'parent', 'open', 'av', 'sfx', 'nosfx', 'seq', 'joinOut']);
+const OV_DEL = '__sem__';
+const OVS = new WeakMap(); // objeto → { f (formato aplicado ou null), orig, sig, live }
+const ovKey = k => k[0] !== '_' && !OV_SKIP.has(k);
+const ovEnc = v => v && typeof v === 'object' ? JSON.stringify(v) : v;
+const ovCopy = v => v && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v;
+function ovDiff(o, st) {
+  const d = {};
+  for (const k of new Set([...Object.keys(o).filter(ovKey), ...Object.keys(st.sig)])) {
+    const has = o[k] !== undefined, was = st.orig[k] !== undefined;
+    if (has ? !was || ovEnc(o[k]) !== st.sig[k] : was) d[k] = has ? ovCopy(o[k]) : OV_DEL;
+  }
+  return d;
+}
+function ovPut(o, f, d) {
+  if (Object.keys(d).length) (o.ov ||= {})[f] = d; else if (o.ov) { delete o.ov[f]; if (!Object.keys(o.ov).length) delete o.ov; }
+}
+const ovPlain = (o, st) => { for (const k of new Set([...Object.keys(o).filter(ovKey), ...Object.keys(st.sig)])) { if (st.orig[k] === undefined) delete o[k]; else o[k] = st.orig[k]; } };
+function ovEnter(o, f) {
+  let st = OVS.get(o);
+  if (!st) {
+    OVS.set(o, st = { f:null, live:{} });
+    Object.defineProperty(o, 'toJSON', { configurable:true, value() {
+      const s = OVS.get(this); if (!s || !s.f) return this;
+      const c = { ...this }, d = ovDiff(this, s); ovPlain(c, s);
+      const ov = { ...this.ov }; if (Object.keys(d).length) ov[s.f] = d; else delete ov[s.f];
+      if (Object.keys(ov).length) c.ov = ov; else delete c.ov;
+      return c;
+    } });
+  }
+  st.f = f; st.orig = {}; st.sig = {};
+  for (const k of Object.keys(o)) if (ovKey(k) && o[k] !== undefined) { st.orig[k] = o[k]; st.sig[k] = ovEnc(o[k]); }
+  const d = (o.ov && o.ov[f]) || {}, live = st.live[f] ||= {};
+  for (const k of new Set([...Object.keys(st.orig), ...Object.keys(d)])) {
+    if (!ovKey(k)) continue;
+    const v = k in d ? d[k] : st.orig[k];
+    if (v === OV_DEL) { delete o[k]; continue; }
+    if (!v || typeof v !== 'object') { o[k] = v; continue; }
+    // objeto (layout, trechos…): uma cópia por formato, sempre a mesma, porque quem segura a referência escreve nela
+    if (!live[k] || JSON.stringify(live[k]) !== JSON.stringify(v)) live[k] = ovCopy(v);
+    o[k] = live[k];
+  }
+}
+function ovExit(o) {
+  const st = OVS.get(o); if (!st || !st.f) return;
+  const d = ovDiff(o, st); ovPlain(o, st); ovPut(o, st.f, d); st.f = null;
+}
+const ovObjs = () => [...S.layers.filter(l => l.type !== 'audio' && l.type !== 'sfx'), ...Object.values(S.groups || {}).filter(Boolean)];
+function fmtSync(f = S && S.format) {
+  if (!S || !S.layers) return;
+  const to = f !== baseFmt() ? f : null;
+  for (const o of ovObjs()) { const st = OVS.get(o); if (((st && st.f) || null) === to) continue; ovExit(o); if (to) ovEnter(o, to); }
+}
+// o que este objeto tem de diferente no formato aberto
+function ovHere(o) { if (!o) return {}; const st = OVS.get(o); return st && st.f === S.format ? ovDiff(o, st) : (o.ov && o.ov[S.format]) || {}; }
+const ovGroups = L => { const a = []; for (let g = L.grp, n = 0; g && n < 20; g = gpar(g), n++) if (S.groups && S.groups[g]) a.push(S.groups[g]); return a; };
+// trocar o principal: o que se vê no formato escolhido vira o valor principal e os outros guardam o deles
+function ovRebase(k) {
+  fmtSync(baseFmt());
+  for (const o of ovObjs()) {
+    const eff = f => { const c = {}; for (const key of Object.keys(o)) if (ovKey(key) && o[key] !== undefined) c[key] = o[key]; const d = (f !== baseFmt() && o.ov && o.ov[f]) || {}; for (const key in d) { if (d[key] === OV_DEL) delete c[key]; else c[key] = d[key]; } return c; };
+    const all = new Map(Object.keys(FORMATS).map(f => [f, eff(f)])), nb = all.get(k), keys = new Set([...all.values()].flatMap(Object.keys));
+    for (const key of keys) { if (nb[key] === undefined) delete o[key]; else o[key] = ovCopy(nb[key]); }
+    delete o.ov;
+    for (const [f, v] of all) {
+      if (f === k) continue;
+      const d = {}; for (const key of keys) if (ovEnc(v[key]) !== ovEnc(nb[key])) d[key] = v[key] === undefined ? OV_DEL : ovCopy(v[key]);
+      ovPut(o, f, d);
+    }
+  }
+}
 // tamanho da fonte fora do principal: o campo mostra o que está na tela e grava só a escala deste formato
-const fontOwn = L => fmtOwn() && !tpLink(L);
+const fontOwn = () => false;
 const fontShown = L => Math.round(L.size * placeOf(L).k);
 function fontPut(ls, v) { for (const o of ls) { const auto = placeRaw(o).k / (fOf(o).s ?? 1); setFmt(o, { s:+clamp(v / (o.size * auto), .001, 8).toFixed(4) }); } RT.layout.clear(); }
 const fOf = L => (fmtOwn() && L.fpos && L.fpos[S.format]) || {};
@@ -753,11 +830,16 @@ function scaleAny(L, s0, f) {
   if (!fmtOwn() || tpLink(L)) return scaleLayer(L, s0, f); // texto que segue uma forma: a escala do formato é a da forma, aqui muda a letra
   const s = +clamp(s0.fs * f, .001, L.type === 'text' || L.type === 'cta' ? 8 : Infinity).toFixed(4); setFmt(L, { s }); return s / s0.fs; // a escala que valeu de fato
 }
-const ownPos = L => S.format !== baseFmt() && !!(L.fpos && L.fpos[S.format]);
+const ownPos = L => S.format !== baseFmt() && (!!(L.fpos && L.fpos[S.format]) || [L, ...ovGroups(L)].some(o => Object.keys(ovHere(o)).length > 0));
 function resetPos(ls) {
   const ms = ls.filter(ownPos); if (!ms.length) return;
   pushUndo();
-  for (const L of ms) { delete L.fpos[S.format]; if (!Object.keys(L.fpos).length) delete L.fpos; }
+  fmtSync(baseFmt());
+  for (const L of ms) {
+    if (L.fpos) { delete L.fpos[S.format]; if (!Object.keys(L.fpos).length) delete L.fpos; }
+    for (const o of [L, ...ovGroups(L)]) ovPut(o, S.format, {});
+  }
+  fmtSync(); RT.layout.clear();
   changed({ props:true }); toast(ms.length > 1 ? `${ms.length} elementos voltaram ao automático` : 'Voltou ao automático');
 }
 const fmtLabel = f => FORMATS[f].label;
@@ -903,8 +985,8 @@ function flowPlace() {
    groups (gid → resultado de flowSolve, já com o deslocamento do quadro), frame (linhas da coluna) e sizes (id → tamanho para o fsz).
    base = no principal, direto de x/y; D = arrasto em curso ({ flow, fz } congela a âncora de um grupo; flowB = blocos soltos do quadro) */
 function flowLayout(base, D) {
-  const was = RT.flowFmt; if (base) RT.flowFmt = baseFmt();
-  try { return flowLayout0(base, D); } finally { RT.flowFmt = was; }
+  const was = RT.flowFmt; if (base) { RT.flowFmt = baseFmt(); if (fmtOwn()) fmtSync(baseFmt()); }
+  try { return flowLayout0(base, D); } finally { RT.flowFmt = was; if (base && fmtOwn()) fmtSync(was || S.format); }
 }
 function flowLayout0(base, D) {
   // fin = tamanho que valeu na fila (px sem o k, já encolhido), para a âncora de cada formato (fpos[formato].fsz / fszF)
@@ -4443,6 +4525,7 @@ function paintFill(ctx, L, t, w, hh) {
    Quadro
    ============================================================ */
 function renderFrame(ctx, t, rs, isExport) {
+  fmtSync();
   const ex = RT.drawExact, sf = RT.soft; RT.drawExact = !!isExport; // exportação: fotos no tamanho original (imgFor)
   RT.soft = !!ctx.canvas._soft; // exportação em software (softCv): as telas de apoio também
   try { renderFrame0(ctx, t, rs, isExport); } finally { RT.drawExact = ex; RT.soft = sf; }
@@ -8483,6 +8566,7 @@ async function flushSave() {
   if (!$('#files').hidden) renderFiles();
 }
 function changed(opts = {}) {
+  fmtSync();
   linkSync();
   if (sfxEnsure()) { opts = { ...opts, layers:true }; queueMicrotask(renderTimeline); } // efeito sonoro novo (ou que saiu) com a animação
   tpSync(); // texto que segue uma forma
@@ -11574,7 +11658,7 @@ function drawFlowGaps(ctx, px) {
 function setFormat(k) {
   if (k === S.format) return;
   if (!hasContent()) S.base = k; else if (!FORMATS[S.base]) S.base = S.format;
-  S.format = k; RT.layout.clear(); renderFormats(); fitStage(); changed({ props:true });
+  S.format = k; fmtSync(); RT.layout.clear(); renderFormats(); fitStage(); changed({ props:true });
   if (k !== S.base && !RT.fmtTip) { RT.fmtTip = true; toast(`O ${fmtLabel(k)} se reorganiza sozinho a partir do ${fmtLabel(S.base)}. O que você mover aqui fica só nele.`, 6000); }
 }
 // Torna k o formato principal (clique duplo no botão do formato) sem mudar nada do que se vê, em nenhum formato: o que está na tela
@@ -11585,10 +11669,11 @@ function makeBase(k) {
   if (k === 'custom' || baseFmt() === 'custom') { toast('O formato livre não troca de principal: ele se reorganiza a partir dos outros'); return; }
   const cur = S.format, ls = S.layers.filter(l => l.type !== 'bg' && !NOBOX(l)), snap = new Map();
   flowBake(); pushUndo();
-  const each = f => { try { for (const j of Object.keys(FORMATS)) { S.format = j; RT.frameNo = (RT.frameNo || 0) + 1; f(j); } } finally { S.format = cur; RT.frameNo++; } };
+  const each = f => { try { for (const j of Object.keys(FORMATS)) { S.format = j; fmtSync(); RT.frameNo = (RT.frameNo || 0) + 1; f(j); } } finally { S.format = cur; fmtSync(); RT.frameNo++; } };
   each(j => snap.set(j, new Map(ls.map(L => [L.id, placeOf(L)]))));
   const fmts = Object.keys(FORMATS), seen = new Map(fmts.map(j => [j, new Map(ls.map(L => [L.id, shownAt(L, j)]))]));
   const flows = Object.values(S.groups || {}).filter(g => g && g.flow).map(g => [g.flow, new Map(fmts.map(j => [j, (j !== baseFmt() && g.flow.dirF && g.flow.dirF[j]) || g.flow.dir || 'v']))]);
+  ovRebase(k);
   S.base = k; S.format = k; RT.frameNo++; RT.layout.clear();
   for (const L of ls) {
     const p = snap.get(k).get(L.id), f = (L.fpos && L.fpos[k]) || {};
@@ -11914,6 +11999,7 @@ function renderJoinBox() {
 }
 const joinRefresh = () => { renderProps(); renderJoinBox(); };
 function renderLayers() {
+  fmtSync();
   renderJoinBox();
   revealPicks(); // antes da assinatura: abrir um frame muda S.groups e a lista é refeita
   const box = $('#layers'), sig = layersSig();
@@ -12082,6 +12168,11 @@ function deleteLayer(L, msg) {
   if (!L || L.type === 'bg') return;
   const grp = isPicked(L.id) ? pickedLayers() : [L];
   if (grp.some(g => g.locked)) { lockedNote(grp); return; }
+  // fora do principal, apagar tira só deste formato (some de vez quando nenhum outro formato o mostra)
+  if (fmtOwn() && grp.every(o => o.type !== 'bg' && !NOBOX(o)) && grp.some(o => Object.keys(FORMATS).some(j => j !== S.format && shownAt(o, j)))) {
+    pushUndo(); setShown(grp, false); RT.hover = null; selectBg(); changed({ layers:true, props:true });
+    toast(`Apagado só no ${fmtLabel(S.format)}`, 5000, UNDO_ACT); return;
+  }
   for (const o of [...grp]) if (o.video) for (const a of S.layers) if (linkOf(a) === o && !grp.includes(a)) grp.push(a); // apagar o vídeo leva o som dele
   sfxOnDelete(grp); // apagar o elemento leva o efeito sonoro dele; apagar o efeito não o traz de volta sozinho
   pushUndo(); const i = S.layers.indexOf(L);
@@ -12223,6 +12314,7 @@ function pasteLayers(p) {
     if (c.src) getImage(c.src);
     out.push(c);
   }
+  onlyHere(out);
   S.layers.push(...out);
   // veio de um arquivo com outro formato principal (reclamação do usuário: elemento salvo perdia tamanho e espaçamento em outro arquivo):
   // x/y são frações do quadro de origem, então as distâncias esticavam com a altura (3:4 → 9:16 = 1,33×). Mantém os px entre as peças,
@@ -12232,7 +12324,7 @@ function pasteLayers(p) {
     const mid = a => (Math.min(...a) + Math.max(...a)) / 2, cx = mid(out.map(l => +l.x || 0)), cy = mid(out.map(l => +l.y || 0));
     for (const c of out) {
       c.x = +(cx + ((+c.x || 0) - cx) * p.bw / tf.w).toFixed(5); c.y = +(cy + ((+c.y || 0) - cy) * p.bh / tf.h).toFixed(5);
-      delete c.fpos;
+      delete c.fpos; delete c.ov;
     }
     for (const g of Object.values(gm)) if (S.groups[g]) delete S.groups[g].fszF;
   }
@@ -12475,6 +12567,7 @@ function refreshBars() {
   }
 }
 function renderTimeline() {
+  fmtSync();
   const tl = $('#tl'); if (!tl || tl.hidden) return;
   revealPicks();
   const keep = tl.scrollTop, keepL = tl.scrollLeft; tl.innerHTML = '';
@@ -13991,6 +14084,7 @@ function ewFields(L) {
 }
 let propTab = 'anim';
 function renderProps() {
+  fmtSync();
   const box = $('#props'); box.innerHTML = ''; renderJoinBox();
   queueMicrotask(popRefresh); // a janelinha de detalhes aberta acha a âncora nova
   let L = selL();
@@ -14175,9 +14269,10 @@ function syncPosFields(L) {
 const fontNote = () => h('p', { class:'hint', text:`Este tamanho vale só no ${fmtLabel(S.format)}` });
 // o que está diferente neste formato (para o aviso dizer o que se perde ao voltar)
 function ownWhat(ls) {
-  const ks = new Set(ls.filter(ownPos).flatMap(l => Object.keys(l.fpos[S.format])));
-  return [['x', 'posição'], ['y', 'posição'], ['s', 'tamanho'], ['ww', 'recorte'], ['hh', 'recorte'], ['zoom', 'recorte'], ['ix', 'recorte'], ['iy', 'recorte'], ['off', 'escondido']]
-    .filter(([k]) => ks.has(k)).map(q => q[1]).filter((v, i, a) => a.indexOf(v) === i).join(', ') || 'posição';
+  const ms = ls.filter(ownPos), ks = new Set(ms.flatMap(l => [...Object.keys((l.fpos && l.fpos[S.format]) || {}), ...[l, ...ovGroups(l)].flatMap(o => Object.keys(ovHere(o)))]));
+  const nome = k => ['x', 'y'].includes(k) ? 'posição' : ['s', 'size', 'mh', 'maxW'].includes(k) ? 'tamanho' : ['ww', 'hh', 'zoom', 'ix', 'iy'].includes(k) ? 'recorte'
+    : k === 'off' ? 'escondido' : ['color', 'bg', 'colors', 'hl', 'strokeColor'].includes(k) ? 'cor' : ['text', 'runs'].includes(k) ? 'texto' : ['font', 'weight'].includes(k) ? 'fonte' : k === 'flow' ? 'layout' : 'estilo';
+  return [...new Set([...ks].map(nome))].join(', ') || 'posição';
 }
 function posNote(L) {
   if (S.format === baseFmt()) return null;
@@ -15376,6 +15471,8 @@ function flowAppend(L, si) {
   const me = flowItem(L, { x:L.x, y:L.y, k:1 }, Hb); if (!me) return;
   L.y = +((bot + (S.flow.gap ?? 24) + me.h / 2) / Hb).toFixed(5);
 }
+// elemento novo fora do principal é só daquele formato
+function onlyHere(ls) { if (fmtOwn()) for (const L of ls) if (L.type !== 'bg' && !NOBOX(L)) { L.visible = false; setFmt(L, { off:false }); } }
 function addLayer(L, opts = {}) {
   if (!opts.noUndo) pushUndo(); // noUndo: quem chama já fez (vários de uma vez = um desfazer)
   const vis0 = S.layers.filter(l => l.type !== 'bg' && shown(l) && !NOBOX(l) && phase(l, T)); // quem está na tela agora (continua depois de adicionar)
@@ -15395,6 +15492,7 @@ function addLayer(L, opts = {}) {
   else { if (si) L.x += si; L.y = freeY(L.y, st, si); } // solto num ponto: fica nele também fora do principal
   S.layers.push(L);
   if (!fr && opts.x == null && !spot) flowAppend(L, si);
+  onlyHere([L]);
   if (fr) { intoFrame(fr, [L]); toast(`Entrou em "${groupName(fr)}"`); }
   stackPasted([L]);
   select(L.id, !!fr); propTab = 'style'; renderProps(); changed({ layers:true }); seekLayer(L); RT.userSeek = false;

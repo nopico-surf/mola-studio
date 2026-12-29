@@ -50,7 +50,7 @@ const FONT_SLOTS =['Título', 'Texto', 'Impacto'];
 // papel antigo (roteiros, preço) → componente, para "Usar como padrão" em elementos que não vieram de Adicionar
 const ROLE_COMP = { title:'title', brand:'title', sub:'sub', kicker:'kicker', tag:'kicker', big:'big', offer:'hl', k1:'impact', k2:'impact', k3:'impact', cta:'cta', caption:'caption', logo:'logo', logoSmall:'logo', image:'image', shape:'shape' };
 // o que é do elemento e não do estilo: não entra no padrão
-const COMP_SKIP = new Set(['id', 'type', 'role', 'name', 'comp', 'start', 'end', 'x', 'y', 'fpos', 'grp', 'locked', 'visible', 'flowFree', 'fsz',
+const COMP_SKIP = new Set(['id', 'type', 'role', 'name', 'comp', 'start', 'end', 'x', 'y', 'fpos', 'ov', 'grp', 'locked', 'visible', 'flowFree', 'fsz',
   'text', 'runs', 'capt', 'src', 'video', 'vdur', 'vIn', 'vOut', 'vPause', 'vSkip', 'vSpeed', 'cut', 'svg', 'zoom', 'ix', 'iy',
   'xin', // transição do clipe anterior: é do par de clipes na timeline, não do estilo
   // texto em curva: o caminho é do elemento (raio, forma seguida…), não do estilo
