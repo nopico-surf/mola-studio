@@ -427,7 +427,7 @@ function adaptLayout() {
       if (L.type === 'bg' || NOBOX(L) || tpLink(L)) continue; // texto que segue uma forma fica onde a forma ficar
       const r = restBoxIn(L, bf); if (!r) continue;
       const up = freeType(L) && r.t <= 1, dn = freeType(L) && r.b >= Hb - 1; // só imagem e forma sangram
-      all.push({ L, ...r, hs:holdSpan(L), s0:slideAt(r.l + 1), s1:slideAt(r.r - 1), sl:slideAt(r.cx), M:areaAt(r.cx), edge:up && dn ? 'cover' : up ? 'top' : dn ? 'bottom' : null,
+      all.push({ L, vis:shownAt(L, cur), ...r, hs:holdSpan(L), s0:slideAt(r.l + 1), s1:slideAt(r.r - 1), sl:slideAt(r.cx), M:areaAt(r.cx), edge:up && dn ? 'cover' : up ? 'top' : dn ? 'bottom' : null,
         stretch:!L.rot && ((L.type === 'image' && L.mask === 'rect') || (L.type === 'shape' && L.kind === 'rect')) });
     }
   } finally { S.format = cur; RT.adapting = false; }
@@ -442,7 +442,7 @@ function adaptLayout() {
   for (const [gid, ms] of units) {
     if (ms.length < 2 || ms.some(i => i.edge || i.L.type === 'image' || i.s0 !== ms[0].s0 || i.s1 !== ms[0].s1)) { units.delete(gid); continue; }
     const t = Math.min(...ms.map(i => i.t)), b = Math.max(...ms.map(i => i.b)), l = Math.min(...ms.map(i => i.l)), r = Math.max(...ms.map(i => i.r));
-    const U = { L:{ id:'g:' + gid, type:'group', visible:ms.some(i => i.L.visible), start:Math.min(...ms.map(i => i.L.start || 0)), end:Math.max(...ms.map(i => i.L.end ?? S.duration)) }, ms, t, b, l, r, cx:(l + r) / 2, cy:(t + b) / 2, hh:b - t, fk:1,
+    const U = { vis:ms.some(i => i.vis), L:{ id:'g:' + gid, type:'group', visible:ms.some(i => i.vis), start:Math.min(...ms.map(i => i.L.start || 0)), end:Math.max(...ms.map(i => i.L.end ?? S.duration)) }, ms, t, b, l, r, cx:(l + r) / 2, cy:(t + b) / 2, hh:b - t, fk:1,
       hs:[Math.min(...ms.map(i => i.hs[0])), Math.max(...ms.map(i => i.hs[1]))], s0:ms[0].s0, s1:ms[0].s1, sl:ms[0].sl, M:ms[0].M, edge:null, stretch:false };
     for (const i of ms) all.splice(all.indexOf(i), 1);
     all.push(U); units.set(gid, U);
@@ -460,7 +460,7 @@ function adaptLayout() {
   for (const g of groups.values()) solve(g.set, g.want);
   // texto, logo e botão que aparecem juntos e estão colados no principal (vão pequeno ou sobrepostos) andam como um bloco só:
   // com entradas e saídas diferentes eles podem ter caído em contas diferentes e se desencontrar ("Como funciona?" + título)
-  const solid = all.filter(i => !i.edge && i.L.type !== 'image' && i.L.type !== 'shape' && out.has(i.L.id));
+  const solid = all.filter(i => i.vis && !i.edge && i.L.type !== 'image' && i.L.type !== 'shape' && out.has(i.L.id));
   const par = new Map(solid.map(i => [i, i])), root = i => { while (par.get(i) !== i) i = par.get(i); return i; };
   // peças lado a lado na mesma altura (símbolo + nome do logo) são uma composição só mesmo que as animações tenham tempos
   // diferentes (o "na tela" delas não se cruza): sem isso cada uma caía numa conta e saía numa altura
@@ -513,7 +513,7 @@ function adaptLayout() {
   // faixa útil do principal: cresce para caber o que estava fora dela (ex.: logo na faixa da interface, num 9:16)
   // a margem só segura quem a respeita: se o elemento de cima (ou de baixo) é imagem/forma sem "Manter dentro da margem",
   // a faixa útil daquele lado é a borda do quadro, não a margem (senão a foto era empurrada para dentro dela ao trocar de formato)
-  const body = its.filter(i => !i.edge), seen = body.some(i => i.L.visible) ? body.filter(i => i.L.visible) : body;
+  const body = its.filter(i => !i.edge), seen = body.some(i => i.vis) ? body.filter(i => i.vis) : body;
   const isFree = i => i.ms ? i.ms.every(m => freeType(m.L)) : freeType(i.L);
   const topI = seen.reduce((p, q) => (!p || q.t < p.t ? q : p), null), botI = seen.reduce((p, q) => (!p || q.b > p.b ? q : p), null);
   const edges = (fmt, hf) => { const c = contentBand(fmt); return { y0:topI && isFree(topI) ? 0 : c.y0, y1:botI && isFree(botI) ? hf : c.y1 }; };
@@ -529,7 +529,7 @@ function adaptLayout() {
   for (const i of body) { const r = fr(i); if (r && !flowOf(r).auto) { const u = fl.get(r) || { t:i.t, b:i.b }; u.t = Math.min(u.t, i.t); u.b = Math.max(u.b, i.b); fl.set(r, u); } }
   const rt = i => (fl.get(fr(i)) || i).t, rb = i => (fl.get(fr(i)) || i).b;
   const runs = [];
-  for (const i of body.filter(i => i.L.visible).sort((p, q) => rt(p) - rt(q))) {
+  for (const i of body.filter(i => i.vis).sort((p, q) => rt(p) - rt(q))) {
     const r = runs[runs.length - 1];
     if (r && rt(i) <= r.b) { r.b = Math.max(r.b, rb(i)); r.its.push(i); } else runs.push({ a:rt(i), b:rb(i), its:[i] });
   }
@@ -689,6 +689,26 @@ function placeOf(L) {
 const flowSkip = L => { const D = RT.drag; return !!D && (D.flowL === L.id || !!(D.flowB && D.flowB.has(L.id))); };
 function posOf(L) { const p = placeOf(L); return { x:p.x, y:p.y }; }
 const fmtOwn = () => S.format !== baseFmt(); // mexer no palco agora grava só neste formato
+/* só neste formato (pedido do usuário): esconder (fpos[formato].off, true/false; ausente = L.visible) e a direção do layout automático
+   (flow.dirF[formato]; ausente = flow.dir). O tamanho da fonte usa o fpos[formato].s que já existia. RT.flowFmt = formato da conta em
+   curso quando não é o aberto (flowLayout no principal). Ler sempre com shown(L) e fdir(F), nunca L.visible / F.dir no desenho */
+const shownAt = (L, f) => { const o = f !== baseFmt() && L.fpos && L.fpos[f]; return o && o.off != null ? !o.off : !!L.visible; };
+const shown = L => shownAt(L, RT.flowFmt || S.format);
+const fdir = F => { const f = RT.flowFmt || S.format; return (f !== baseFmt() && F.dirF && F.dirF[f]) || F.dir; };
+const flipped = F => !!F && (fdir(F) === 'h') !== (F.dir === 'h'); // direção trocada só neste formato
+const flipIn = L => !!(L && L.grp && flipped(flowOf(L.grp)));
+function setShown(ls, on) {
+  for (const l of ls) {
+    if (!fmtOwn() || l.type === 'bg' || NOBOX(l)) { l.visible = on; continue; }
+    if (on !== !!l.visible) { setFmt(l, { off:!on }); continue; }
+    const f = l.fpos && l.fpos[S.format]; if (!f) continue;
+    delete f.off; if (!Object.keys(f).length) delete l.fpos[S.format]; if (!Object.keys(l.fpos).length) delete l.fpos;
+  }
+}
+// tamanho da fonte fora do principal: o campo mostra o que está na tela e grava só a escala deste formato
+const fontOwn = L => fmtOwn() && !tpLink(L);
+const fontShown = L => Math.round(L.size * placeOf(L).k);
+function fontPut(ls, v) { for (const o of ls) { const auto = placeRaw(o).k / (fOf(o).s ?? 1); setFmt(o, { s:+clamp(v / (o.size * auto), .001, 8).toFixed(4) }); } RT.layout.clear(); }
 const fOf = L => (fmtOwn() && L.fpos && L.fpos[S.format]) || {};
 function setFmt(L, patch) { L.fpos ||= {}; L.fpos[S.format] = { ...L.fpos[S.format], ...patch }; }
 // limite do centro (fração do quadro) ao mover: largo de propósito, forma e foto podem ir bem para fora do palco; só evita perder o elemento de vez
@@ -765,7 +785,7 @@ const gleaves = gid => S.layers.filter(l => l.grp && ginside(l.grp, gid));
 const gkids = gid => S.groups ? Object.keys(S.groups).filter(k => gpar(k) === gid && S.layers.some(l => l.grp && ginside(l.grp, k))) : [];
 function chainFlow(gid) { for (let n = 0; gid && n < 20; n++, gid = gpar(gid)) if (flowOf(gid)) return true; return false; }
 function flowRoot(gid) { let r = null; for (let n = 0; gid && n < 20; n++, gid = gpar(gid)) if (flowOf(gid)) r = gid; return r; }
-const flowMember = L => !!(L && L.grp && L.visible && !L.flowFree && L.type !== 'bg' && !NOBOX(L) && !tpLink(L)); // texto que segue uma forma vai com ela
+const flowMember = L => !!(L && L.grp && shown(L) && !L.flowFree && L.type !== 'bg' && !NOBOX(L) && !tpLink(L)); // texto que segue uma forma vai com ela
 const inFlow = L => flowMember(L) && chainFlow(L.grp);
 // a seleção leva todos os itens da fila (então mover, alinhar ou escalar é do grupo inteiro)
 const flowWhole = (gid, ls) => gleaves(gid).every(o => !inFlow(o) || ls.includes(o));
@@ -804,8 +824,11 @@ function flowItems(gid, base, any) {
 // frame que respeita a margem: a regra é do frame de cima (S.groups[gid].keepIn; ausente = sim, todo frame nasce assim) e vale para os de dentro
 const frameKeep = gid => !!marginBox() && !(S.groups && S.groups[gtop(gid)] && S.groups[gtop(gid)].keepIn === false);
 function flowSolve(F, its, M, fz, bx, keep) {
-  const v = F.dir !== 'h', A = v ? 'cy' : 'cx', B = v ? 'cx' : 'cy', Z = v ? 'h' : 'w', Z0 = v ? 'h0' : 'w0', C = v ? 'w' : 'h', C0 = v ? 'w0' : 'h0';
-  let o = [...its].sort((p, q) => p[A] - q[A] || p.i - q.i);
+  const flip = flipped(F);
+  if (flip) { F = { ...F, auto:false, pin:'center', align:'center' }; fz = null; }
+  const v = fdir(F) !== 'h', A = v ? 'cy' : 'cx', B = v ? 'cx' : 'cy', Z = v ? 'h' : 'w', Z0 = v ? 'h0' : 'w0', C = v ? 'w' : 'h', C0 = v ? 'w0' : 'h0';
+  const seq = q => { const k = F.dir === 'h' ? 'x' : 'y'; return q.L.kid ? Math.min(...gleaves(q.L.kid).map(l => l[k])) : q.L[k]; };
+  let o = [...its].sort(flip ? (p, q) => seq(p) - seq(q) || p.i - q.i : (p, q) => p[A] - q[A] || p.i - q.i);
   // texto, logo, botão e foto com "Manter dentro da margem" não passam da margem, mas dentro da fila não são empurrados nem
   // encolhidos um a um (o espaço rosa ficava num lugar e o item em outro): a fila decide. Mais largo que a margem encolhe até caber;
   // fila mais comprida que a margem encolhe primeiro as fotos (até 35%) e só depois o resto. s = escala que o desenho aplica (placeOf)
@@ -826,6 +849,8 @@ function flowSolve(F, its, M, fz, bx, keep) {
   const AA = v ? 'ay' : 'ax', BB = v ? 'ax' : 'ay'; // centro da âncora (frame de dentro: o lado que ele deixa parado); item: a posição
   const a0 = fz && (!F.auto || fz.all) ? fz : { lo:Math.min(...o.map(i => (i[AA] ?? i[A]) - i[Z0] / 2)), hi:Math.max(...o.map(i => (i[AA] ?? i[A]) + i[Z0] / 2)) };
   const x0 = fz || { cl:Math.min(...o.map(i => (i[BB] ?? i[B]) - i[C0] / 2)), ch:Math.max(...o.map(i => (i[BB] ?? i[B]) + i[C0] / 2)) };
+  const mid = (k, z) => (Math.min(...o.map(i => i[k] - i[z] / 2)) + Math.max(...o.map(i => i[k] + i[z] / 2))) / 2;
+  if (flip) { const m = mid(A, Z0), c = mid(B, C0); Object.assign(a0, { lo:m, hi:m }); Object.assign(x0, { cl:c, ch:c }); }
   const sum = o.reduce((n, i) => n + i[Z], 0), kk = o.reduce((n, i) => n + i.k, 0) / o.length;
   // frame com tamanho fixo: a caixa sai do conteúdo (como estava na última conta) + a folga, pelo alinhamento; o conteúdo se alinha dentro dela
   const off = (m, free) => m === 'end' ? free : m === 'center' ? free / 2 : 0, Lm = v ? F.h : F.w, Lc = v ? F.w : F.h;
@@ -878,6 +903,10 @@ function flowPlace() {
    groups (gid → resultado de flowSolve, já com o deslocamento do quadro), frame (linhas da coluna) e sizes (id → tamanho para o fsz).
    base = no principal, direto de x/y; D = arrasto em curso ({ flow, fz } congela a âncora de um grupo; flowB = blocos soltos do quadro) */
 function flowLayout(base, D) {
+  const was = RT.flowFmt; if (base) RT.flowFmt = baseFmt();
+  try { return flowLayout0(base, D); } finally { RT.flowFmt = was; }
+}
+function flowLayout0(base, D) {
   // fin = tamanho que valeu na fila (px sem o k, já encolhido), para a âncora de cada formato (fpos[formato].fsz / fszF)
   const fmt = base ? baseFmt() : S.format, Hf = FORMATS[fmt].h, M = marginBox(fmt), pos = new Map(), groups = new Map(), sizes = new Map(), memo = new Map(), fin = new Map();
   // um frame filho vira um bloco da fila do pai: caixa das folhas dele (tamanho de agora; o guardado, para a âncora, vem de fsz do grupo)
@@ -891,7 +920,7 @@ function flowLayout(base, D) {
     // outro eixo, o alinhamento). Com o centro de agora + o tamanho guardado, um card colado no fim empurrava o pai pela metade e o
     // título do frame de fora subia (saía da margem)
     const anc = (lo, hi, s0, m) => m === 'end' ? hi - s0 / 2 : m === 'center' ? (lo + hi) / 2 : lo + s0 / 2;
-    const vk = !F || F.dir !== 'h', pm = F ? (F.auto ? 'start' : F.pin || 'start') : 'center', am = F ? F.align || 'center' : 'center';
+    const vk = !F || fdir(F) !== 'h', pm = F && !flipped(F) ? (F.auto ? 'start' : F.pin || 'start') : 'center', am = F && !flipped(F) ? F.align || 'center' : 'center';
     const ax = anc(x0, x1, w0, vk ? am : pm), ay = anc(y0, y1, h0, vk ? pm : am);
     return { L:{ id:'g:' + kid, type:'group', kid }, k, cx:(x0 + x1) / 2, cy:(y0 + y1) / 2, ax, ay, w, h:hh, w0, h0, raw:[w / k, hh / k], i:Math.min(...a.map(q => q.i)), lv };
   };
@@ -930,7 +959,7 @@ function flowLayout(base, D) {
       if (!boxed) {
         const fillT = its.filter(i => i.L.type === 'text' && (i.L.fillW || i.L.fillH) && !tpKind(i.L));
         if (fillT.length) {
-          const P0 = fpad(F), v0 = F.dir !== 'h';
+          const P0 = fpad(F), v0 = fdir(F) !== 'h';
           let inW = Fe.w != null ? (Fe.w - P0.l - P0.r) * kk : Math.max(0, ...items.filter(i => !fillT.includes(i)).map(i => i.w));
           if (!v0 && Fe.w != null) { const others = items.filter(i => !fillT.includes(i)).reduce((n, i) => n + i.w, 0) + (F.auto ? 0 : (F.gap ?? 24) * kk * (items.length - 1)); inW = Math.max(0, inW - others) / fillT.length; }
           const inH = Fe.h != null ? (Fe.h - P0.t - P0.b) * kk : null;
@@ -945,7 +974,7 @@ function flowLayout(base, D) {
       }
       const fkids = boxed ? [] : [...blocks.values()].filter(b => { const kf = flowOf(b.L.kid); return kf && (kf.fillW || kf.fillH); });
       if (fkids.length) {
-        const v = F.dir !== 'h', P = fpad(F), mk = v ? 'h' : 'w', ck = v ? 'w' : 'h', isF = (b, k) => !!flowOf(b.L.kid)[k === 'w' ? 'fillW' : 'fillH'];
+        const v = fdir(F) !== 'h', P = fpad(F), mk = v ? 'h' : 'w', ck = v ? 'w' : 'h', isF = (b, k) => !!flowOf(b.L.kid)[k === 'w' ? 'fillW' : 'fillH'];
         const inner = { w:Fe.w != null ? Fe.w * kk - (P.l + P.r) * kk : null, h:Fe.h != null ? Fe.h * kk - (P.t + P.b) * kk : null };
         const mainFill = fkids.filter(b => isF(b, mk)), isFk = new Set(mainFill);
         const used = items.filter(i => !isFk.has(i)).reduce((n, i) => n + i[mk], 0) + (F.auto ? 0 : (F.gap ?? 24) * kk * (items.length - 1));
@@ -1029,7 +1058,7 @@ function frameSolve(base, Hf, M, pos, sizes, D, groups) {
     return out;
   };
   S.layers.forEach((L, i) => {
-    if (!L.visible || L.type === 'bg' || NOBOX(L) || tpLink(L)) return; // texto que segue uma forma vai com ela
+    if (!shown(L) || L.type === 'bg' || NOBOX(L) || tpLink(L)) return; // texto que segue uma forma vai com ela
     const g = L.grp ? gtop(L.grp) : null; if (g ? (gmeta(g) || {}).free : L.flowFree) return;
     let it = flowItem(L, base ? { x:L.x, y:L.y, k:1 } : placeRaw(L), Hf); if (!it) return;
     { const s = pos.get(L.id)?.s; if (s) it = { ...it, w:it.w * s, h:it.h * s }; } // encolhido pela fila do grupo
@@ -4602,7 +4631,7 @@ function drawFrame(ctx, t, rs, isExport, clip) {
   // câmera (camadas 'camera' e transições com movimento) mexe em todo o quadro; sombra e movimento da imagem são de cada camada
   const cam = camAt(t), buf = !RT.only && (cam.blur > .3 || cam.whip) ? frameBuf(ctx.canvas, 0) : null, tc = buf ? buf.getContext('2d') : ctx;
   if (buf) { tc.setTransform(1, 0, 0, 1, 0, 0); tc.fillStyle = '#000'; tc.fillRect(0, 0, buf.width, buf.height); tc.setTransform(rs, 0, 0, rs, -ox, -oy); }
-  const els = S.layers.filter(L => L.visible && !NOBOX(L) && (!RT.only || RT.only.has(L.id)) && (!RT.measure || RT.measure.has(L.id)));
+  const els = S.layers.filter(L => shown(L) && !NOBOX(L) && (!RT.only || RT.only.has(L.id)) && (!RT.measure || RT.measure.has(L.id)));
   // grupo com animação própria: os itens são desenhados juntos, à parte, e o conjunto entra no lugar do primeiro item
   const gAct = new Map(), gDone = new Set();
   const gActive = gid => {
@@ -4621,7 +4650,7 @@ function drawFrame(ctx, t, rs, isExport, clip) {
   else drawItems(tc, els, null, G, els, t, R, cam, one, 0);
   if (buf) camComposite(ctx, buf, cam);
   // transições por cima de tudo
-  if (!S.still && !RT.stillPass && !RT.only && !RT.measure) for (const L of S.layers) if (L.visible && L.type === 'fx') drawFx(ctx, L, t, R);
+  if (!S.still && !RT.stillPass && !RT.only && !RT.measure) for (const L of S.layers) if (shown(L) && L.type === 'fx') drawFx(ctx, L, t, R);
   if (clip) { ctx.restore(); ctx.setTransform(rs, 0, 0, rs, -ox, -oy); }
 }
 
@@ -4775,7 +4804,7 @@ function camAt(t, i = -1) {
   if (S.still || RT.stillPass) return c;
   for (let n = 0; n < S.layers.length; n++) {
     const L = S.layers[n];
-    if (!L.visible || !NOBOX(L) || (L.type === 'camera' && n <= i)) continue;
+    if (!shown(L) || !NOBOX(L) || (L.type === 'camera' && n <= i)) continue;
     const end = L.end ?? S.duration; if (t < L.start || t > end) continue;
     const P = L.type === 'camera' ? CAMS[L.cam] : FXS[L.fx]; if (!P) continue;
     const u = (t - L.start) / Math.max(.05, end - L.start), I = L.intensity ?? .6;
@@ -4852,12 +4881,12 @@ function xfPairs(fresh) {
   if (!fresh && XFP && XFP.S === S && XFP.key === key) return XFP;
   const inn = new Map(), out = new Map(), ls = S.layers;
   if (!S.still) for (let i = 0; i < ls.length; i++) {
-    const B = ls[i], x = B.xin; if (!x || !XFS[x.k] || !B.visible) continue;
+    const B = ls[i], x = B.xin; if (!x || !XFS[x.k] || !shown(B)) continue;
     const mo = !!XFS[x.k].morph, kind = o => mo ? mphOk(o) : o.type === 'image'; // Transformar (js/transformar.js): texto, forma, logo, botão e imagem
     if (!kind(B)) continue;
     let A = null, best = Infinity;
     for (let j = 0; j < ls.length; j++) {
-      const o = ls[j]; if (o === B || !kind(o) || !o.visible || out.has(o.id)) continue;
+      const o = ls[j]; if (o === B || !kind(o) || !shown(o) || out.has(o.id)) continue;
       const df = Math.abs((o.end ?? S.duration) - B.start); if (df > XF_TOL || o.start >= B.start - .05) continue;
       if (slides() > 1 && slideOfL(o) !== slideOfL(B)) continue;
       const sc = df + Math.abs(i - j) * 1e-4; // empate: o vizinho na pilha
@@ -5363,7 +5392,7 @@ function backBlurLow(c, m, T, b, rx, ry, gw, gh, kp, fw, fh, sn, rs) {
 function bbSnapRes(rs) {
   if (RT.bbFull) return 0;
   let lo = Infinity;
-  for (const L of S.layers) if (L.visible && L.type !== 'bg' && L.bblur > 0 && phase(L, T)) lo = Math.min(lo, L.bblur);
+  for (const L of S.layers) if (shown(L) && L.type !== 'bg' && L.bblur > 0 && phase(L, T)) lo = Math.min(lo, L.bblur);
   const gs = S.groups || {}; for (const g in gs) if (gs[g] && gs[g].bblur > 0) lo = Math.min(lo, gs[g].bblur);
   return lo < Infinity && lo * rs >= BB_SIG * 2 ? BB_SIG / lo : 0;
 }
@@ -5609,7 +5638,7 @@ function frameHitG(pt) {
   if (!S.groups) return null;
   let best = null, bd = 0;
   for (let i = S.layers.length - 1; i >= 0; i--) {
-    const L = S.layers[i]; if (!L.grp || !L.visible || L.locked || !phase(L, T)) continue;
+    const L = S.layers[i]; if (!L.grp || !shown(L) || L.locked || !phase(L, T)) continue;
     for (let g = L.grp, n = 0; g && n < 20; g = gpar(g), n++) {
       if (!gPaintOn(g)) continue;
       const b = frameRect(g), cm = camOf(L), q = cm ? camInv(cm, pt) : pt; // no espaço do frame (câmera e giro dos grupos desfeitos)
@@ -5962,7 +5991,7 @@ function viewFull() {
 function viewGuard(fw, fh, rs = RS) {
   if (bbSnapRes(rs)) return 0; // o que fica fora do recorte vem da passada reduzida (stageRender)
   let b = 0;
-  for (const L of S.layers) if (L.visible && L.type !== 'bg' && L.bblur > 0 && phase(L, T)) b = Math.max(b, L.bblur);
+  for (const L of S.layers) if (shown(L) && L.type !== 'bg' && L.bblur > 0 && phase(L, T)) b = Math.max(b, L.bblur);
   const gs = S.groups || {}; for (const g in gs) if (gs[g] && gs[g].bblur > 0) b = Math.max(b, gs[g].bblur);
   if (!b) return 0;
   return Math.ceil(b * rs * 3) + 24;
@@ -6176,7 +6205,7 @@ function drawOverlays() {
   }
   const ub = selUnion();
   if (!playing) for (const o of S.layers) {
-    if ((o.id === RT.selected && !ub) || o.type === 'bg' || !o._bounds || !o.visible || !RT.picks || !RT.picks.has(o.id) || !phase(o, T)) continue;
+    if ((o.id === RT.selected && !ub) || o.type === 'bg' || !o._bounds || !shown(o) || !RT.picks || !RT.picks.has(o.id) || !phase(o, T)) continue;
     ctx.setLineDash([10, 8]); ctx.lineWidth = 2 / OS; ctx.strokeStyle = uiA('sel', .55);
     outlineBox(ctx, o._bounds, o, selPad(o)); ctx.setLineDash([]);
   }
@@ -6202,7 +6231,7 @@ function drawOverlays() {
     ctx.setLineDash([]); ctx.lineWidth = 1.25 / OS; ctx.strokeStyle = uiA('sel', .9);
     outlineBox(ctx, ub, L, 0, 0);
     handlesOf(L).forEach(hdl);
-  } else if (!playing && L && L.type !== 'bg' && L._bounds && L.visible && !RT.vec) {
+  } else if (!playing && L && L.type !== 'bg' && L._bounds && shown(L) && !RT.vec) {
     const ph = phase(L, T);
     if (ph) {
       ctx.setLineDash([]); ctx.lineWidth = 1.25 / OS;
@@ -6238,7 +6267,7 @@ function drawOverlays() {
   }
   // passar o mouse (no palco, na lista ou na timeline): contorno fino e o nome, para saber quem vai ser clicado
   const hv = !playing && !RT.drag && RT.hover && !isPicked(RT.hover) ? S.layers.find(l => l.id === RT.hover) : null;
-  if (hv && hv.type !== 'bg' && hv.visible && hv._bounds && phase(hv, T)) {
+  if (hv && hv.type !== 'bg' && shown(hv) && hv._bounds && phase(hv, T)) {
     const b = visB(hv), p = selPad(hv);
     ctx.setLineDash([]); ctx.lineWidth = 1.5 * px; ctx.strokeStyle = uiA('sel', .85);
     outlineBox(ctx, hv._bounds, hv, p);
@@ -6249,7 +6278,7 @@ function drawOverlays() {
   }
   // edição de texto aberta: contorno cheio e etiqueta, para saber que dá para digitar
   const ed = !playing && RT.editId ? S.layers.find(l => l.id === RT.editId) : null;
-  if (ed && ed.visible && ed._bounds && ed.id === RT.selected && phase(ed, T)) {
+  if (ed && shown(ed) && ed._bounds && ed.id === RT.selected && phase(ed, T)) {
     const b = visB(ed), p = 0, txt = 'Editando texto · Esc para sair';
     ctx.setLineDash([]); ctx.lineWidth = 1.25 * px; ctx.strokeStyle = uiC('sel');
     outlineBox(ctx, ed._bounds, ed, p);
@@ -6288,14 +6317,14 @@ function updStageHint() {
       if (s) { const q = Lv.vec[s.si].pts[s.pi], cur = hasH(q, 'i') || hasH(q, 'o'); tools = [['Canto', !cur, () => vecSetType(Lv, false)], ['Curva', cur, () => vecSetType(Lv, true)]]; }
     }
     else if (!els.length) { msg = 'Arquivo vazio. Arraste uma imagem para cá ou'; act = ['Adicionar título', () => addLayer(ADD_KINDS[0].mk(S.brand, S.brand.fonts))]; }
-    else if (L && L.type !== 'bg' && !L.visible) { msg = `Camada oculta: ${L.name}`; act = ['Mostrar', () => { pushUndo(); L.visible = true; changed({ layers:true }); }]; }
+    else if (L && L.type !== 'bg' && !shown(L)) { msg = `Camada oculta: ${L.name}`; act = ['Mostrar', () => setVisible([L], true)]; }
     else if (L && L.type !== 'bg' && !phase(L, T)) { msg = T < L.start ? `${L.name} ainda não apareceu neste momento (entra em ${fmtSec(L.start)})` : `${L.name} já saiu neste momento (sai em ${fmtSec(L.end ?? S.duration)})`; act = ['Ver no palco', () => seekLayer(L)]; }
     // fora do principal, quem tem posição presa só neste formato não acompanha o principal: o botão solta todos de uma vez
     // (pedido do usuário: o "Voltar ao automático" do painel só aparecia com um elemento solto escolhido)
     else if (fmtOwn() && els.some(ownPos)) {
       const n = els.filter(ownPos).length;
-      msg = `${n} elemento${n > 1 ? 's' : ''} com posição presa só no ${fmtLabel(S.format)}`;
-      act = ['Voltar ao automático', () => resetPos(S.layers)];
+      msg = `${n} elemento${n > 1 ? 's' : ''} mudado${n > 1 ? 's' : ''} só no ${fmtLabel(S.format)}`;
+      act = [`Voltar ${n > 1 ? 'todos ' : ''}a seguir o ${fmtLabel(baseFmt())}`, () => resetPos(S.layers)];
     }
   }
   const key = msg ? (L && L.id) + msg + (tools ? tools.map(t => t[0] + t[1]).join() : '') : '';
@@ -6359,7 +6388,7 @@ function restTime(L) {
     const gp = gAnimOn(g0) && gpseudo(g0);
     if (gp) { const g = phase(gp, gp.start) || { inD:0, outD:0 }; r = Math.min(Math.max(r, Math.min(gp.start + g.inD + .05, gp.end - g.outD - .02)), Math.max(L.start, end - .02)); }
   }
-  if (L.__g) { const mem = gleaves(L.__g).filter(l => l.visible); if (mem.length) r = clamp(Math.max(r, ...mem.map(restTime)), L.start, S.duration - .02); }
+  if (L.__g) { const mem = gleaves(L.__g).filter(l => shown(l)); if (mem.length) r = clamp(Math.max(r, ...mem.map(restTime)), L.start, S.duration - .02); }
   return r;
 }
 // item de grupo/frame: a agulha vai para onde o grupo inteiro já assentou (se o item ainda estiver parado ali), senão os vizinhos que entram depois
@@ -6367,7 +6396,7 @@ function restTime(L) {
 function settleT(L) {
   const r = restTime(L); if (!L.grp) return r;
   const ph = phase(L, L.start) || { outD:0 }, hi = (L.end ?? S.duration) - ph.outD - .02;
-  const all = Math.max(r, ...gleaves(gtop(L.grp)).filter(l => l.visible && l.start <= hi).map(restTime));
+  const all = Math.max(r, ...gleaves(gtop(L.grp)).filter(l => shown(l) && l.start <= hi).map(restTime));
   return all <= hi ? all : r;
 }
 function seekLayer(L) { pause(); T = clamp(settleT(L), 0, S.duration); needs = true; }
@@ -6389,7 +6418,7 @@ const lastFrame = () => Math.max(0, (Math.round(S.duration * fps()) - 1) / fps()
 const fmtSec = v => { const r = Math.round(v * 10) / 10; if (r < 60) return r.toFixed(1).replace('.', ',') + 's'; const m = Math.floor(r / 60); return m + ':' + (r - m * 60).toFixed(1).padStart(4, '0').replace('.', ','); };
 // quadro em que tudo que está na tela já entrou
 function heroTime() {
-  const els = S.layers.filter(l => l.type !== 'bg' && l.visible && !NOBOX(l)); // câmera e transição não contam
+  const els = S.layers.filter(l => l.type !== 'bg' && shown(l) && !NOBOX(l)); // câmera e transição não contam
   if (!els.length) return 0;
   const t = Math.max(...els.map(restTime));
   return clamp(t, 0, S.duration - .02);
@@ -6400,7 +6429,7 @@ function stagePt(ev) { const r = cv.getBoundingClientRect(); return { x:(ev.clie
 // carrossel: o último slide clicado no palco vira o atual (é onde entra o que for adicionado)
 // clicar em "Slide N" (acima do quadro) escolhe tudo que está nele; com Shift soma ou tira outro slide, então o que for mudado vale para todos os escolhidos
 function selectSlides(list) {
-  const set = new Set(list), ls = S.layers.filter(l => l.type !== 'bg' && !NOBOX(l) && l.visible && !l.locked && set.has(slideAt(posOf(l).x * W())));
+  const set = new Set(list), ls = S.layers.filter(l => l.type !== 'bg' && !NOBOX(l) && shown(l) && !l.locked && set.has(slideAt(posOf(l).x * W())));
   RT.slidePicks = set;
   if (!ls.length) { selectBg(); RT.slide = list[list.length - 1]; RT.slidePicksRef = RT.picks; updDur(true); needs = true; return; } // slides vazios também entram (a duração vale para todos)
   RT.picks = new Set(ls.map(l => l.id)); RT.selected = ls[ls.length - 1].id; RT.itemPicks = RT.picks; RT.slidePicksRef = RT.picks;
@@ -6593,7 +6622,7 @@ function gRots(L, skip) {
 }
 // centro do conjunto (onde o grupo gira): a caixa de `drawGroup`; sem quadro desenhado ainda (`cached` desliga), mede os itens
 const gPivot = (gid, cached) => {
-  const c = RT.gBox.get(gid), b = c && c.S === S ? c.b : cached ? null : groupBox(gid, gleaves(gid).filter(l => l.visible && !NOBOX(l)));
+  const c = RT.gBox.get(gid), b = c && c.S === S ? c.b : cached ? null : groupBox(gid, gleaves(gid).filter(l => shown(l) && !NOBOX(l)));
   return b ? boxC(b) : null;
 };
 /* Grupo girado: o pivô é o centro do conjunto, então mexer só em parte dele (arrastar ou setas num item de dentro, puxar o lado do
@@ -6601,7 +6630,7 @@ const gPivot = (gid, cached) => {
    seguia o mouse). `pivotHold` guarda, no começo do gesto, o pivô e a posição de todos do grupo girado mais de dentro que não anda
    inteiro (ou o `gid` pedido); `pivotFix`, depois de cada passo, volta quem não mexeu ao lugar e desloca todos por (R − I)(c1 − c0):
    as contas do gesto são feitas no espaço do pivô antigo (`D.cm` congelado), e assim o que se vê é exatamente o que elas pediram */
-const pvMem = g => gleaves(g).filter(l => l.visible && !NOBOX(l));
+const pvMem = g => gleaves(g).filter(l => shown(l) && !NOBOX(l));
 function pivotHold(ls, gid) {
   const ids = new Set(ls.map(l => l.id)), out = [], seen = new Set();
   for (const L of ls) for (let g = L.grp, n = 0; g && n < 20; g = gpar(g), n++) {
@@ -6632,7 +6661,7 @@ function pivotFix(hold, moved) {
 }
 function camOf(L, skip) {
   const cam = layerStill(L) ? camAt(-1) : camAt(T, S.layers.indexOf(L)), g = gRots(L, skip); // slide-imagem: desenhado sem câmera if (!L || (cam.s === 1 && !cam.dx && !cam.dy && !cam.r && !g.length)) return null;
-  const els = S.layers.filter(l => l.visible && !NOBOX(l)), k = cam.par ? lerp(1, layerDepth(L, els.indexOf(L), els.length), cam.par) : 1;
+  const els = S.layers.filter(l => shown(l) && !NOBOX(l)), k = cam.par ? lerp(1, layerDepth(L, els.indexOf(L), els.length), cam.par) : 1;
   return { s:1 + (cam.s - 1) * k, dx:cam.dx * k, dy:cam.dy * k, r:cam.r, g, ga:g.reduce((n, e) => n + e.a, 0) };
 }
 function camFwd(c, p) {
@@ -6670,7 +6699,7 @@ function visRect(b, L) {
 const visB = L => visRect(L._bounds, L);
 // Camada escolhida que não está na tela neste momento (ainda não entrou, já saiu): aparece tracejada onde assenta, pega no clique e anda
 // junto com o arrasto. A caixa fica em RT.ghost (fora de S, senão entraria no desfazer e no arquivo) e é medida em repouso por `measureGhosts`.
-const offPicked = () => playing || RT.exporting || RT.pen || RT.vec ? [] : freePicked().filter(o => o.visible && !NOBOX(o) && !phase(o, T));
+const offPicked = () => playing || RT.exporting || RT.pen || RT.vec ? [] : freePicked().filter(o => shown(o) && !NOBOX(o) && !phase(o, T));
 const ghostB = o => { const g = RT.ghost && RT.ghost.get(o.id); return g && g.b; };
 const bOf = o => (!phase(o, T) && ghostB(o)) || o._bounds; // caixa de quem se move junto (a de repouso, se não está na tela)
 function measureGhosts() {
@@ -6691,7 +6720,7 @@ function ghostAt(pt) {
 }
 function hitTest(pt) {
   for (let i = S.layers.length - 1; i >= 0; i--) {
-    const L = S.layers[i]; if (!L.visible || L.locked || L.type === 'bg' || !L._bounds) continue;
+    const L = S.layers[i]; if (!shown(L) || L.locked || L.type === 'bg' || !L._bounds) continue;
     if (!phase(L, T)) continue;
     const a = rotOf(L), cm = camOf(L);
     if (a || (cm && cm.ga)) { // forma ou grupo girado: testa no espaço da camada, sem o giro
@@ -6727,7 +6756,7 @@ function tpHitOk(L, p) {
 }
 // onde o texto se apoia (círculo e forma): a bolinha que desliza
 function tpHandle(L) {
-  if (playing || RT.pen || RT.vec || RT.exporting || !L || L.locked || !L.visible || pickedLayers().length !== 1 || !phase(L, T)) return null;
+  if (playing || RT.pen || RT.vec || RT.exporting || !L || L.locked || !shown(L) || pickedLayers().length !== 1 || !phase(L, T)) return null;
   const kd = tpKind(L); if (kd !== 'circle' && kd !== 'shape') return null;
   const sp = tpSpace(L); if (!sp) return null;
   const p = tpPt(sp.tp.T, sp.lay.lines[0].tpl.s0), v = camFwd(camOf(L), sp.toStage(p));
@@ -6808,7 +6837,7 @@ function tpSync() {
     const sh = tpLink(L);
     if (!sh) { delete L.tpRef; continue; }
     L.x = sh.x; L.y = sh.y;
-    if (sh.fpos) { const fp = {}; for (const [f, v] of Object.entries(sh.fpos)) if (v && (v.x != null || v.y != null || v.s != null)) fp[f] = { x:v.x, y:v.y, s:v.s }; L.fpos = fp; }
+    if (sh.fpos) { const fp = {}; for (const [f, v] of Object.entries(sh.fpos)) if (v && (v.x != null || v.y != null || v.s != null || v.off != null)) fp[f] = { x:v.x, y:v.y, s:v.s, off:v.off }; L.fpos = fp; }
     else delete L.fpos;
     const G = blockGeom(sh); if (!G) continue;
     const src = tpShapeLine(sh, G), a = []; for (const [x, y] of src.pts) a.push(+x.toFixed(1), +y.toFixed(1));
@@ -6834,7 +6863,7 @@ const SZ_MAX = Infinity, MH_MAX = Infinity, SZ_MIN = .0005; // sem mínimo de ve
 // caixa que envolve toda a seleção (grupo ou vários), só das camadas que estão na tela agora (rg = o grupo, quando a seleção é ele inteiro)
 function selUnion() {
   const fb = flowFrameSel(); if (fb) return fb; // grupo com layout: a caixa é o frame dele
-  const ls = freePicked().filter(o => o._bounds && o.visible && phase(o, T)); if (!ls.length || pickedLayers().length < 2) return null;
+  const ls = freePicked().filter(o => o._bounds && shown(o) && phase(o, T)); if (!ls.length || pickedLayers().length < 2) return null;
   // vários frames com layout escolhidos (os cartões de uma coluna): a caixa leva a caixa de cada frame (com o espaço interno), não só o texto de dentro
   const boxes = ls.map(o => o._bounds);
   for (const g of selFrames()) { const r = flowOf(g) && flowNow(g); if (r && r.box) boxes.push({ x:r.box.x0, y:r.box.y0, w:r.box.x1 - r.box.x0, h:r.box.y1 - r.box.y0 }); }
@@ -6861,7 +6890,7 @@ const HCUR = { nw:'nwse-resize', se:'nwse-resize', ne:'nesw-resize', sw:'nesw-re
 function handlesOf(L) {
   const ub = playing ? null : selUnion(), p = ub ? 0 : selPad(L);
   if (RT.pen || RT.vec || SED.el) return []; // caneta, edição de pontos e texto sendo editado no palco: sem alças de escala
-  if (!ub && (!L || L.type === 'bg' || L.locked || !L._bounds || !L.visible || playing || !phase(L, T))) return [];
+  if (!ub && (!L || L.type === 'bg' || L.locked || !L._bounds || !shown(L) || playing || !phase(L, T))) return [];
   const b = ub || L._bounds, x0 = b.x - p, y0 = b.y - p, x1 = b.x + b.w + p, y1 = b.y + b.h + p, mx = b.x + b.w / 2, my = b.y + b.h / 2;
   const at = { nw:[x0, y0], n:[mx, y0], ne:[x1, y0], e:[x1, my], se:[x1, y1], s:[mx, y1], sw:[x0, y1], w:[x0, my] };
   const min = hRad() * 1.9 * SEL_FINE; // alça de lado que encostaria nas de canto some (elemento pequeno no zoom baixo)
@@ -6928,7 +6957,7 @@ function rotateTo(D, pt, ev) {
 const radTarget = L => !!L && !L.locked && (L.type === 'shape' && L.kind === 'rect' || L.type === 'image' && L.mask === 'rect' && (!L.device || L.device === 'none') || L.type === 'cta');
 function radDots(L) {
   if (playing || RT.pen || RT.vec || (RT.drag && RT.drag.mode !== 'rad')) return [];
-  if (!radTarget(L) || selUnion() || pickedLayers().length !== 1 || !L._bounds || !L.visible || !phase(L, T)) return [];
+  if (!radTarget(L) || selUnion() || pickedLayers().length !== 1 || !L._bounds || !shown(L) || !phase(L, T)) return [];
   const b = L._bounds, G = geomNow(L); if (!G || !G.w || !G.h) return [];
   const k = b.w / G.w, min = hRad() * 2.4, half = Math.min(b.w, b.h) / 2;
   if (half < min * 1.6) return [];
@@ -7218,7 +7247,7 @@ function marginHold(ls) {
 }
 // Guias ao arrastar: bordas e centro da seleção contra os elementos fora dela, o quadro e a margem (Ctrl desliga; Shift trava num eixo)
 function snapSetup() {
-  const mv = freePicked().filter(o => o.visible && bOf(o)).map(bOf);
+  const mv = freePicked().filter(o => shown(o) && bOf(o)).map(bOf);
   if (!mv.length) return {};
   const b0 = unionBox(mv);
   const tg = [{ x:0, y:0, w:FW(), h:H(), c:uiA('frame', .9) }];
@@ -7226,7 +7255,7 @@ function snapSetup() {
     if (slides() > 1) tg.push({ x:s * W(), y:0, w:W(), h:H(), c:uiA('frame', .9) });
     const M = marginBox(S.format, s); if (M) tg.push({ x:M.x0, y:M.y0, w:M.x1 - M.x0, h:M.y1 - M.y0, c:uiA('margin', .9) });
   }
-  for (const o of S.layers) if (o.type !== 'bg' && o.visible && o._bounds && !isPicked(o.id) && phase(o, T)) tg.push({ x:o._bounds.x, y:o._bounds.y, w:o._bounds.w, h:o._bounds.h, c:'rgba(255,92,163,.95)' });
+  for (const o of S.layers) if (o.type !== 'bg' && shown(o) && o._bounds && !isPicked(o.id) && phase(o, T)) tg.push({ x:o._bounds.x, y:o._bounds.y, w:o._bounds.w, h:o._bounds.h, c:'rgba(255,92,163,.95)' });
   return { b0, tg };
 }
 function snapMove(D, dx, dy) {
@@ -7603,7 +7632,7 @@ function vecExit() { if (!RT.vec) return; RT.vec = null; stageMode(); }
 function vecL() {
   const V = RT.vec; if (!V) return null;
   const L = S.layers.find(l => l.id === V.id);
-  if (!L || RT.selected !== L.id || !L.visible || L.locked || !vecOf(L)) { vecExit(); return null; }
+  if (!L || RT.selected !== L.id || !shown(L) || L.locked || !vecOf(L)) { vecExit(); return null; }
   return L;
 }
 // `RT.vec.sel` = um ponto escolhido (com alças à vista); `RT.vec.multi` = vários pontos ([{ si, pi }], sempre 2 ou mais, sem alças)
@@ -7883,14 +7912,14 @@ function selectBg() { const bg = S.layers.find(l => l.type === 'bg'); if (bg) se
 function setHover(id) { id = id || null; if (RT.hover !== id) { RT.hover = id; needsOv = true; } }
 // camadas na tela que encostam no retângulo (um grupo entra inteiro)
 function marqHits(r) {
-  return S.layers.filter(o => { if (o.type === 'bg' || !o.visible || o.locked || !o._bounds || !phase(o, T)) return false; const b = visB(o); return b.x < r.x + r.w && b.x + b.w > r.x && b.y < r.y + r.h && b.y + b.h > r.y; });
+  return S.layers.filter(o => { if (o.type === 'bg' || !shown(o) || o.locked || !o._bounds || !phase(o, T)) return false; const b = visB(o); return b.x < r.x + r.w && b.x + b.w > r.x && b.y < r.y + r.h && b.y + b.h > r.y; });
 }
 // Seleção por área começada dentro de um frame com layout (como no Figma): escolhe os filhos desse frame, não o frame de fora inteiro.
 // Os cartões de uma coluna se escolhem juntos arrastando por cima deles. Começou fora de qualquer frame: o grupo inteiro, como sempre
 function marqScope(p) {
   let best = null, bd = 0;
   for (const g of Object.keys(S.groups || {})) {
-    if (!flowOf(g) || !gleaves(g).some(l => l.visible)) continue;
+    if (!flowOf(g) || !gleaves(g).some(l => shown(l))) continue;
     const b = frameRect(g), d = gchain(g).length;
     if (b && d > bd && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) { best = g; bd = d; }
   }
@@ -7926,7 +7955,7 @@ function marquee(ev) {
     // frame de dentro de outro frame (o cartão): tocar na caixa dele, não só num item, já escolhe o cartão
     for (const g of Object.keys(S.groups || {})) {
       if (!gpar(g)) continue; const b = frameRect(g); if (!b || !(b.x < r.x + r.w && b.x + b.w > r.x && b.y < r.y + r.h && b.y + b.h > r.y)) continue;
-      const o = gleaves(g).find(l => l.type !== 'bg' && l.visible && !l.locked && phase(l, T)); if (o && !hits.includes(o)) hits.push(o);
+      const o = gleaves(g).find(l => l.type !== 'bg' && shown(l) && !l.locked && phase(l, T)); if (o && !hits.includes(o)) hits.push(o);
     }
     if (!hits.length) { if (!add) selectBg(); return; }
     const ids = new Set(add ? [...(RT.picks || [])].filter(id => S.layers.some(l => l.id === id && l.type !== 'bg')) : []);
@@ -9132,7 +9161,7 @@ async function saveSelectionPng(sel) {
 }
 async function saveFramePng(mode) {
   pause();
-  const sel = mode === 'frame' ? [] : pickedLayers().filter(l => l.visible);
+  const sel = mode === 'frame' ? [] : pickedLayers().filter(l => shown(l));
   if (sel.length) return saveSelectionPng(sel);
   const n = slides();
   // carrossel: uma imagem por slide, cada uma um download (o Chrome não deixa escolher a pasta Downloads no seletor de pasta)
@@ -9455,7 +9484,7 @@ function syncVideos() {
   if (RT.exporting) RT.vexp = true;
   else if (RT.vexp) { RT.vexp = false; vdecCloseAll(); for (const v of VIDS.values()) v.gOk = false; }
   // quem entra logo ganha o <video> e o decodificador antes (o 1º quadro é preparado abaixo)
-  if (!RT.exporting) for (const L of S.layers) if (vidOn(L) && L.visible && !VIDS.has(L.id)) { const a = vidAhead(L); if (a > 0 && a < VID_PREROLL) videoEl(L); }
+  if (!RT.exporting) for (const L of S.layers) if (vidOn(L) && shown(L) && !VIDS.has(L.id)) { const a = vidAhead(L); if (a > 0 && a < VID_PREROLL) videoEl(L); }
   for (const [id, v] of VIDS) {
     const L = S.layers.find(l => l.id === id);
     if (!L || !vidOn(L) || L.video !== v.media) {
@@ -9464,7 +9493,7 @@ function syncVideos() {
       continue;
     }
     const el = v.el; if (!v.ok || v.step) continue; // v.step: a exportação está tocando até o quadro (vidStep)
-    if (!L.visible || RT.exporting) { if (!el.paused) el.pause(); continue; }
+    if (!shown(L) || RT.exporting) { if (!el.paused) el.pause(); continue; }
     if (!phase(L, T)) {
       if (!el.paused) el.pause(); vidRate(el, 1);
       // a camada entra daqui a pouco: o 1º quadro dela já fica pronto. Senão, ao entrar, aparecia por uns quadros o último que ela
@@ -9732,7 +9761,7 @@ async function vdecCheck(v, vt) {
 async function seekVideos(t) {
   const jobs = [];
   for (const L of S.layers) {
-    if (!vidOn(L) || !L.visible || !phase(L, t)) continue;
+    if (!vidOn(L) || !shown(L) || !phase(L, t)) continue;
     const v = VIDS.get(L.id); if (!v || !v.ok) continue;
     const el = v.el; if (!el.paused) el.pause();
     if (el.seeking) await vidSeek(el);
@@ -9762,7 +9791,7 @@ async function seekVideos(t) {
   await Promise.all(jobs);
 }
 async function videosReady() {
-  const ls = S.layers.filter(L => vidOn(L) && L.visible); ls.forEach(L => videoEl(L));
+  const ls = S.layers.filter(L => vidOn(L) && shown(L)); ls.forEach(L => videoEl(L));
   const t0 = performance.now();
   while (ls.some(L => { const v = VIDS.get(L.id); return v && !v.ok && !v.missing; }) && performance.now() - t0 < 8000) await sleep(50);
 }
@@ -11055,7 +11084,7 @@ function setFlow(gid, F) {
 function flowOn(gid, dir) {
   const F = flowGuess(gid, dir); if (!F) return;
   setFlow(gid, F);
-  toast(`Layout automático ${F.dir === 'h' ? 'em linha' : 'em coluna'}, ${F.gap}px entre os itens`, 3600, UNDO_ACT);
+  toast(`Layout automático ${fdir(F) === 'h' ? 'em linha' : 'em coluna'}, ${F.gap}px entre os itens`, 3600, UNDO_ACT);
 }
 // Shift + A (e o botão): seleção solta vira um grupo com layout; num grupo, liga ou desliga
 function flowToggle() {
@@ -11111,13 +11140,13 @@ function flowFrameSel() {
 function parentBox(gid) {
   const r = flowOf(gid) && flowNow(gid);
   if (r && r.box) { const b = r.box; return { x:b.x0, y:b.y0, w:b.x1 - b.x0, h:b.y1 - b.y0 }; }
-  const bs = gleaves(gid).filter(o => o.visible && o._bounds && phase(o, T)).map(o => o._bounds); if (bs.length < 2) return null;
+  const bs = gleaves(gid).filter(o => shown(o) && o._bounds && phase(o, T)).map(o => o._bounds); if (bs.length < 2) return null;
   return unionBox(bs);
 }
 // puxa a alça do frame: o lado puxado vira tamanho fixo (o oposto fica parado; Alt = o centro) e o conteúdo se alinha dentro
 // menor tamanho do frame: o do conteúdo (px do formato aberto) => { w, h }
 function flowMin(F, its) {
-  const v = F.dir !== 'h', kk = its.reduce((n, i) => n + i.k, 0) / its.length;
+  const v = fdir(F) !== 'h', kk = its.reduce((n, i) => n + i.k, 0) / its.length;
   const P = fpad(F), ph = (P.l + P.r) * kk, pv = (P.t + P.b) * kk;
   const tot = its.reduce((n, i) => n + (v ? i.h : i.w), 0) + (F.auto ? 0 : (F.gap ?? 24) * kk * (its.length - 1)), cr = Math.max(...its.map(i => v ? i.w : i.h));
   return v ? { w:cr + ph, h:tot + pv } : { w:tot + ph, h:cr + pv };
@@ -11134,7 +11163,7 @@ const itemMinW = (R, i) => i.L.kid ? (flowOf(i.L.kid) && R.groups.get(i.L.kid) ?
 function frameMinW(R, gid) {
   const r = R.groups.get(gid), F = flowOf(gid); if (!r || !F) return 0;
   const its = r.items, kk = r.kk || 1, P = fpad(F), ws = its.map(i => itemMinW(R, i));
-  return (F.dir !== 'h' ? Math.max(...ws) : ws.reduce((n, w) => n + w, 0) + flowGapW(F, its, kk)) + (P.l + P.r) * kk;
+  return (fdir(F) !== 'h' ? Math.max(...ws) : ws.reduce((n, w) => n + w, 0) + flowGapW(F, its, kk)) + (P.l + P.r) * kk;
 }
 // o estado de antes do arrasto (largura de cada texto e frame de dentro) para voltar quando o frame volta a ter espaço
 function wrapNat(R, gid, N) {
@@ -11148,7 +11177,7 @@ function wrapNat(R, gid, N) {
 // avail = largura (px) da caixa do frame gid; reparte para os itens e desce pelos frames de dentro
 function wrapFit(R, gid, avail, N) {
   const r = R.groups.get(gid), F = flowOf(gid); if (!r || !F) return;
-  const its = r.items, kk = r.kk || 1, P = fpad(F), inner = avail - (P.l + P.r) * kk, v = F.dir !== 'h';
+  const its = r.items, kk = r.kk || 1, P = fpad(F), inner = avail - (P.l + P.r) * kk, v = fdir(F) !== 'h';
   const mn = its.map(i => itemMinW(R, i)), nt = its.map((i, j) => Math.max(mn[j], (N.get(i.L.id) || { w:i.w }).w));
   let al;
   if (v) al = nt.map((w, j) => Math.max(mn[j], Math.min(w, inner)));
@@ -11177,7 +11206,7 @@ function colMid(ls) {
 // usuário: encolher o texto de uma Caixa para a esquerda levava o frame para a esquerda). Aí os dois lados andam juntos (como com Alt) e o frame fica
 function fixedMid(L) {
   const F = L && L.grp && flowOf(L.grp); if (!F || !inFlow(L)) return { x:false, y:false };
-  const v = F.dir !== 'h', cross = F.align || 'center', main = F.auto ? 'start' : F.pin || 'start';
+  const v = fdir(F) !== 'h', cross = F.align || 'center', main = F.auto ? 'start' : F.pin || 'start';
   const fx = F.w != null || F.fillW, fy = F.h != null || F.fillH;
   return { x:v ? fx && cross === 'center' : fx && main === 'center', y:v ? fy && main === 'center' : fy && cross === 'center' };
 }
@@ -11186,7 +11215,7 @@ function fixedMid(L) {
 // junto: o frame inteiro andava a cada passo (reclamação do usuário). No eixo em que o frame abraça, o lado oposto ao puxado fica parado (Alt: o centro)
 function flowHug(D, alt) {
   const F = flowOf(D.flow), its = F ? flowItems(D.flow) : []; if (!its.length) return;
-  const v = F.dir !== 'h', ax = D.hx ? 'x' : 'y', side = D.hx || D.hy, z = ax === 'x' ? 'w' : 'h';
+  const v = fdir(F) !== 'h', ax = D.hx ? 'x' : 'y', side = D.hx || D.hy, z = ax === 'x' ? 'w' : 'h';
   if (ax === 'x' ? F.w != null || F.fillW : F.h != null || F.fillH) return; // tamanho fixo: a caixa congelada já basta
   const f = D.fz, f0 = D.fz0, cross = v === (ax === 'x'), [k0, k1] = cross ? ['cl', 'ch'] : ['lo', 'hi'];
   if (!cross && F.auto) return;
@@ -11238,8 +11267,16 @@ function flowPadSet(gid, ks, val) {
     flowFill(gid, b);
   }
 }
+// direção só no formato aberto: as posições presas da fila saem (eram da direção de antes) e a fila se centra onde estava
+function dirHere(gid, d) {
+  const F = flowOf(gid); if (d === fdir(F)) return;
+  pushUndo();
+  for (const L of gleaves(gid)) { const f = L.fpos && L.fpos[S.format]; if (f) { delete f.x; delete f.y; delete f.fsz; } }
+  if (d === (F.dir === 'h' ? 'h' : 'v')) { if (F.dirF) delete F.dirF[S.format]; } else (F.dirF ||= {})[S.format] = d;
+  changed({ layers:true, props:true });
+}
 function flowGroupSec(gid) {
-  const F = flowOf(gid), v = !F || F.dir !== 'h';
+  const F = flowOf(gid), v = !F || fdir(F) !== 'h';
   const set = patch => {
     pushUndo();
     // frame com tamanho fixo: alinhar, lado fixo e Auto rearrumam o conteúdo dentro dele (o frame não sai do lugar)
@@ -11252,7 +11289,8 @@ function flowGroupSec(gid) {
   // como no Figma: o "+" do título liga (Shift+A), o "−" desliga sem mexer em nada; a direção é a primeira linha
   const sec = h('section', { class:'sec flow' }, [
     listHead('Layout automático', F ? { remove:() => setFlow(gid, null), removeT:'Tirar o layout automático (os itens ficam onde estão)' } : { add:() => flowOn(gid), addT:'Acrescentar layout automático (Shift+A)' }),
-    F ? modeF('Direção', [['v', 'Em coluna', 'Um embaixo do outro', 'fl_v'], ['h', 'Em linha', 'Um ao lado do outro', 'fl_h']], v ? 'v' : 'h', d => set({ dir:d })) : null,
+    F ? modeF('Direção', [['v', 'Em coluna', 'Um embaixo do outro', 'fl_v'], ['h', 'Em linha', 'Um ao lado do outro', 'fl_h']], v ? 'v' : 'h', d => (fmtOwn() ? dirHere(gid, d) : set({ dir:d }))) : null,
+    F && flipped(F) ? h('p', { class:'hint', text:`Direção trocada só no ${fmtLabel(S.format)}` }) : null,
   ].filter(Boolean));
   if (!F) { sec.append(h('p', { class:'hint', text:'Fila com o mesmo espaço entre os itens: mudar o tamanho de um empurra os outros. As animações continuam por cima.' })); return sec; }
   const autoF = modeF('Espaço', [['num', 'Em px', 'Mesmo espaço entre os itens, no valor abaixo'], ['auto', 'Auto', 'O primeiro e o último ficam onde estão e os outros se espalham entre eles']], F.auto ? 'auto' : 'num',
@@ -11334,6 +11372,8 @@ function flowFz(gid) {
 // arrastar um item sozinho (clique nele; com o grupo inteiro escolhido, um toque antes) de um grupo com layout: ele segue o mouse, os outros abrem espaço, e ao soltar entra na fila
 function flowGrab(D) {
   const L = D.L, mv = [L, ...(D.others || []).map(q => q.o)];
+  // direção trocada só neste formato: a ordem é a do principal, então arrastar um item leva a fila inteira
+  if (inFlow(L) && flipIn(L) && !flowWhole(L.grp, mv)) { for (const o of gleaves(L.grp)) if (!mv.includes(o) && !o.locked) { const q = posOf(o); (D.others ||= []).push({ o, x0:q.x, y0:q.y }); } return; }
   if (inFlow(L) && flowOf(L.grp) && !flowWhole(L.grp, mv)) { D.flow = L.grp; D.flowL = L.id; D.fz = flowFz(L.grp); return; }
   // coluna do quadro: o bloco arrastado segue o mouse, os outros abrem espaço; só continua junto da linha em que já estava
   if (!S.flow || !RT.frameIds || !RT.frameIds.has(L.id)) return;
@@ -11368,7 +11408,8 @@ function frameCommit(D) {
 }
 // setas num item sozinho: troca de lugar com o vizinho (no eixo da fila); no outro eixo quem manda é o alinhamento do grupo
 function flowStep(L, dx, dy) {
-  const F = flowOf(L.grp), v = F.dir !== 'h', d = Math.sign(v ? dy : dx);
+  if (flipIn(L)) { toast(`Aqui a ordem segue o ${fmtLabel(baseFmt())}. Para trocar, mude a ordem no ${fmtLabel(baseFmt())}`); return; }
+  const F = flowOf(L.grp), v = fdir(F) !== 'h', d = Math.sign(v ? dy : dx);
   const r = RT.flowRects && RT.flowRects.get(L.grp), j = r ? r.rects.findIndex(q => q.L === L) : -1, n = j >= 0 && r.rects[j + d];
   if (!d) { toast(`Está no layout automático: ${v ? '↑ ↓' : '← →'} trocam de lugar`); return; }
   if (!n) return;
@@ -11546,6 +11587,8 @@ function makeBase(k) {
   flowBake(); pushUndo();
   const each = f => { try { for (const j of Object.keys(FORMATS)) { S.format = j; RT.frameNo = (RT.frameNo || 0) + 1; f(j); } } finally { S.format = cur; RT.frameNo++; } };
   each(j => snap.set(j, new Map(ls.map(L => [L.id, placeOf(L)]))));
+  const fmts = Object.keys(FORMATS), seen = new Map(fmts.map(j => [j, new Map(ls.map(L => [L.id, shownAt(L, j)]))]));
+  const flows = Object.values(S.groups || {}).filter(g => g && g.flow).map(g => [g.flow, new Map(fmts.map(j => [j, (j !== baseFmt() && g.flow.dirF && g.flow.dirF[j]) || g.flow.dir || 'v']))]);
   S.base = k; S.format = k; RT.frameNo++; RT.layout.clear();
   for (const L of ls) {
     const p = snap.get(k).get(L.id), f = (L.fpos && L.fpos[k]) || {};
@@ -11555,10 +11598,19 @@ function makeBase(k) {
     if (p.hh != null && (L.type === 'image' || L.type === 'shape')) L.mh = +clamp(p.hh / SU, SZ_MIN, MH_MAX).toFixed(4);
     for (const key of ['ix', 'iy', 'zoom']) if (f[key] != null) L[key] = f[key];
     if (L.fpos) { delete L.fpos[k]; if (!Object.keys(L.fpos).length) delete L.fpos; }
+    // escondido e direção ficam como estavam em cada formato
+    L.visible = seen.get(k).get(L.id);
+    for (const j of fmts) {
+      if (j === k) continue;
+      const v = seen.get(j).get(L.id);
+      if (v !== L.visible) (L.fpos ||= {})[j] = { ...L.fpos[j], off:!v };
+      else if (L.fpos && L.fpos[j]) delete L.fpos[j].off;
+    }
   }
+  for (const [F, d] of flows) { F.dir = d.get(k); F.dirF = Object.fromEntries(fmts.filter(j => j !== k && d.get(j) !== F.dir).map(j => [j, d.get(j)])); }
   each(j => { if (j !== k) holdPlace(snap.get(j), j, ls); });
   S.format = k; RT.layout.clear(); fitStage(); renderFormats(); changed({ props:true });
-  toast(`${fmtLabel(k)} agora é o formato principal. Os outros ficaram como estavam; "Voltar ao automático" refaz a partir dele`, 7000, { label:'Desfazer', fn:() => undo() });
+  toast(`${fmtLabel(k)} agora é o formato principal. Os outros ficaram como estavam; "Voltar a seguir" refaz a partir dele`, 7000, { label:'Desfazer', fn:() => undo() });
 }
 function renderFormats() {
   const box = $('#fmt'); box.innerHTML = '';
@@ -11685,13 +11737,16 @@ function renderBrand() {
 /* ------------ célula de camada e de grupo ------------
    Um componente só, usado na lista de Camadas (where = 'list') e na coluna de nomes da timeline (where = 'tl'):
    mesmas ações (subir, descer, bloquear, ocultar, desagrupar), mesmo clique, renomear e arrastar. Ação nova entra aqui, não em cada lugar. */
-function setVisible(ls, on) { if (!ls.length) return; pushUndo(); ls.forEach(l => { l.visible = on; }); changed({ layers:true }); }
+function setVisible(ls, on) {
+  if (!ls.length) return; pushUndo(); setShown(ls, on); changed({ layers:true, props:true });
+  if (!on && fmtOwn() && ls.some(l => l.type !== 'bg' && !NOBOX(l))) toast(`Escondido só no ${fmtLabel(S.format)}`, 3600, UNDO_ACT);
+}
 function actBtn(title, icon, fn, o = {}) {
   return h('button', { class:'icon-btn' + (o.on ? ' on' : '') + (o.cls ? ' ' + o.cls : ''), title, 'aria-label':title, 'aria-pressed':o.pressed == null ? null : String(o.pressed), html:icon, onclick:e => { e.stopPropagation(); fn(); } });
 }
 // bloquear e ocultar de um conjunto (uma camada ou os itens de um grupo)
 function lockVisAct(ls) {
-  const lk = ls.every(l => l.locked), vs = ls.every(l => l.visible), one = ls.length === 1, g = one ? '' : ' o grupo';
+  const lk = ls.every(l => l.locked), vs = ls.every(shown), one = ls.length === 1, g = one ? '' : ' o grupo';
   const fix = b => (b.classList.add('fix'), b);   // cadeado e olho têm lugar fixo: não andam ao passar o mouse
   return [
     fix(actBtn((lk ? 'Desbloquear' : 'Bloquear') + g, lk ? ICONS.lock : ICONS.unlock, () => setLock(ls, !lk), { on:lk, pressed:lk })),
@@ -11742,19 +11797,19 @@ function layerIcon(L) {
   return ICONS['lt_' + typeKey(L)] || ICONS.lt_group;
 }
 // frame com layout = a direção do layout; grupo sem layout = quadrado tracejado
-const groupIcon = gid => { ltIcons(); const F = flowOf(gid); return F ? ICONS[F.dir === 'h' ? 'fl_h' : 'fl_v'] : ICONS.lt_group; };
+const groupIcon = gid => { ltIcons(); const F = flowOf(gid); return F ? ICONS[fdir(F) === 'h' ? 'fl_h' : 'fl_v'] : ICONS.lt_group; };
 // recuo por nível: lista = margem da célula; timeline = respiro à esquerda do nome
 const cellIndent = (el, list, depth, base, step) => { if (depth > 0) el.style[list ? 'marginLeft' : 'paddingLeft'] = (base + step * depth) + 'px'; };
 function layerCell(L, where, depth = L.grp ? 1 : 0) {
   const list = where === 'list', bg = L.type === 'bg', i = S.layers.indexOf(L);
-  const el = h('div', { class:(list ? 'layer' : 'tl-nm') + ' lcell' + (list ? (L.visible ? '' : ' off') + (L.locked ? ' locked' : '') + (L.grp ? ' ingrp' : '') : ''),
+  const el = h('div', { class:(list ? 'layer' : 'tl-nm') + ' lcell' + (list ? (shown(L) ? '' : ' off') + (L.locked ? ' locked' : '') + (L.grp ? ' ingrp' : '') : ''),
     title:list ? null : 'Clique duas vezes para renomear. Arraste para reordenar', onclick:e => clickOrRename(L, where, e) }, [
     h('span', { class:'dot lic', style:`color:${TYPE_COLOR[typeKey(L)]}`, 'aria-hidden':'true', html:layerIcon(L) }),
     h('span', { class:'lnm', title:list ? 'Clique duas vezes para renomear. Arraste para reordenar' : null }, [L.name, bg || S.still ? null : h('small', { text:`${L.start.toFixed(1)}s` })]),
     h('div', { class:'acts' }, [
       bg ? null : actBtn('Subir', ICONS.up, () => move(i, 1), { cls:'ud' }),
       bg ? null : actBtn('Descer', ICONS.down, () => move(i, -1), { cls:'ud' }),
-      ...(bg ? [actBtn(L.visible ? 'Ocultar' : 'Mostrar', L.visible ? ICONS.eye : ICONS.eyeOff, () => setVisible([L], !L.visible), { on:!L.visible })] : lockVisAct([L])),
+      ...(bg ? [actBtn(shown(L) ? 'Ocultar' : 'Mostrar', shown(L) ? ICONS.eye : ICONS.eyeOff, () => setVisible([L], !shown(L)), { on:!shown(L) })] : lockVisAct([L])),
     ])]);
   if (list) {
     el.setAttribute('role', 'button'); el.tabIndex = 0; el.setAttribute('aria-selected', String(isPicked(L.id)));
@@ -11827,7 +11882,7 @@ const objId = o => { let n = OBJ_N.get(o); if (!n) OBJ_N.set(o, n = ++objN); ret
 function layersSig() {
   const A = S.audio, tl = $('#tl');
   return JSON.stringify([objId(S), objId(S.layers), S.groups ? objId(S.groups) : 0, S.layers.map(L => { const ph = phase(L, L.start);
-    return [objId(L), L.id, L.name, L.type, typeKey(L), L.start, L.end, ph && ph.inD, ph && ph.outD, tlLabel(L), L.visible, !!L.locked, L.grp || 0, layerStill(L)]; }),
+    return [objId(L), L.id, L.name, L.type, typeKey(L), L.start, L.end, ph && ph.inD, ph && ph.outD, tlLabel(L), shown(L), !!L.locked, L.grp || 0, layerStill(L)]; }),
     S.groups || 0, S.duration, !!S.still, slides(), S.sdur || 0, S.snames || 0, !!(tl && tl.hidden),
     A ? JSON.stringify(A, (k, v) => (Array.isArray(v) && v.length > 64) || (typeof v === 'string' && v.length > 256) ? v.length : v) : 0]);
 }
@@ -12081,7 +12136,7 @@ function intoFrame(gid, ls) {
     const bs = ls.map(l => l._bounds).filter(Boolean); if (!box || !bs.length) return;
     const { x:ux, y:uy, w:uw, h:uh } = unionBox(bs);
     const gap = F.auto ? 24 : F.gap ?? 24, al = (o, s, bo, bs_) => F.align === 'start' ? bo - o : F.align === 'end' ? bo + bs_ - o - s : bo + bs_ / 2 - o - s / 2;
-    const v = F.dir !== 'h', dx = v ? al(ux, uw, box.x, box.w) : box.x + box.w + gap - ux, dy = v ? box.y + box.h + gap - uy : al(uy, uh, box.y, box.h);
+    const v = fdir(F) !== 'h', dx = v ? al(ux, uw, box.x, box.w) : box.x + box.w + gap - ux, dy = v ? box.y + box.h + gap - uy : al(uy, uh, box.y, box.h);
     for (const L of ls) {
       const p = posOf(L); setPos(L, p.x + dx / W(), p.y + dy / H());
       if (fmtOwn()) { L.x += dx / W(); L.y += dy / H(); } // a ordem da fila no principal também
@@ -12126,8 +12181,8 @@ function stackPasted(ls) {
 function unhideInFrame(fr, out) {
   const top = gtop(fr), mine = gleaves(top); if (!mine.length) return null;
   const hi = Math.max(...mine.map(l => S.layers.indexOf(l)));
-  const cands = S.layers.slice(hi + 1).filter(l => l.visible && l.type !== 'bg' && !NOBOX(l) && !(l.grp && ginside(l.grp, top)));
-  const vis = out.filter(l => l.visible && !NOBOX(l)); if (!cands.length || !vis.length) return null;
+  const cands = S.layers.slice(hi + 1).filter(l => shown(l) && l.type !== 'bg' && !NOBOX(l) && !(l.grp && ginside(l.grp, top)));
+  const vis = out.filter(l => shown(l) && !NOBOX(l)); if (!cands.length || !vis.length) return null;
   RT.frameNo = (RT.frameNo || 0) + 1; ensureBounds([...vis, ...cands], true);
   const meet = (a, b) => a && b && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   const along = (a, b) => { const [a0, a1] = holdSpan(a), [b0, b1] = holdSpan(b); return a0 < b1 && b0 < a1; };
@@ -12288,7 +12343,7 @@ function openMenu(ev, L) {
     item('Agrupar', groupSel, { off:isBg || pickedLayers().length < 2, kbd:'Ctrl+G' }),
     item('Desagrupar', ungroupSel, { off:!L.grp, kbd:'Ctrl+Shift+G' }),
     item(L.locked ? 'Desbloquear' : 'Bloquear', toggleLock, { off:isBg, kbd:'Ctrl+Shift+L' }),
-    item(L.visible ? 'Ocultar' : 'Mostrar', () => { if (isBg) { pushUndo(); L.visible = !L.visible; changed({ layers:true }); } else toggleVisible(); }, { kbd:'Ctrl+Shift+H' }),
+    item(shown(L) ? 'Ocultar' : 'Mostrar', () => { if (isBg) { pushUndo(); L.visible = !L.visible; changed({ layers:true }); } else toggleVisible(); }, { kbd:'Ctrl+Shift+H' }),
     item('Trazer para frente', () => move(i, 1), { off:isBg || i >= S.layers.length - 1, kbd:'Ctrl+]' }),
     item('Enviar para trás', () => move(i, -1), { off:isBg || i <= 1, kbd:'Ctrl+[' }),
     item('Trazer para a frente de tudo', () => restack(L, 2), { off:isBg || i >= S.layers.length - 1, kbd:'Ctrl+Shift+]' }),
@@ -12496,7 +12551,7 @@ function renderTimeline() {
       bar.classList.toggle('hl', m === 'l'); bar.classList.toggle('hr', m === 'r');
     });
     lane.addEventListener('pointerleave', () => { if (!bar.classList.contains('drag')) bar.classList.remove('hl', 'hr'); });
-    const row = h('div', { class:'tl-row' + (L.grp ? ' ingrp' : '') + (isPicked(L.id) ? ' sel' : '') + (L.visible ? '' : ' off') + (L.locked ? ' locked' : ''), oncontextmenu:e => openMenu(e, L),
+    const row = h('div', { class:'tl-row' + (L.grp ? ' ingrp' : '') + (isPicked(L.id) ? ' sel' : '') + (shown(L) ? '' : ' off') + (L.locked ? ' locked' : ''), oncontextmenu:e => openMenu(e, L),
       onmouseenter:() => setHover(L.id), onmouseleave:() => setHover(null) }, [layerCell(L, 'tl', n.depth), lane]);
     row.dataset.id = L.id;
     tl.append(row);
@@ -12914,7 +12969,7 @@ panesApply();
 function renderMarks() {
   renderTimeline();
   const box = $('#marks'); box.innerHTML = '';
-  for (const L of S.layers) if (L.type !== 'bg' && L.visible) box.append(h('i', { style:`left:calc(${(L.start / S.duration * 100).toFixed(2)}% - 1px);background:${TYPE_COLOR[typeKey(L)]}`, title:`${L.name} entra em ${L.start.toFixed(1)}s` }));
+  for (const L of S.layers) if (L.type !== 'bg' && shown(L)) box.append(h('i', { style:`left:calc(${(L.start / S.duration * 100).toFixed(2)}% - 1px);background:${TYPE_COLOR[typeKey(L)]}`, title:`${L.name} entra em ${L.start.toFixed(1)}s` }));
 }
 
 /* ------------ propriedades ------------ */
@@ -14117,12 +14172,19 @@ function syncPosFields(L) {
   const n = document.getElementById(fid(L, 'fpos')), nn = posNote(L); if (n && nn) n.replaceWith(nn);
 }
 // fora do formato principal: de onde vem a posição e como voltar ao automático
+const fontNote = () => h('p', { class:'hint', text:`Este tamanho vale só no ${fmtLabel(S.format)}` });
+// o que está diferente neste formato (para o aviso dizer o que se perde ao voltar)
+function ownWhat(ls) {
+  const ks = new Set(ls.filter(ownPos).flatMap(l => Object.keys(l.fpos[S.format])));
+  return [['x', 'posição'], ['y', 'posição'], ['s', 'tamanho'], ['ww', 'recorte'], ['hh', 'recorte'], ['zoom', 'recorte'], ['ix', 'recorte'], ['iy', 'recorte'], ['off', 'escondido']]
+    .filter(([k]) => ks.has(k)).map(q => q[1]).filter((v, i, a) => a.indexOf(v) === i).join(', ') || 'posição';
+}
 function posNote(L) {
   if (S.format === baseFmt()) return null;
   const ls = peersAny(L), own = ls.some(ownPos), lk = true;
   return h('div', { class:'posnote', id:fid(L, 'fpos') }, [
-    h('span', { text:own ? `Posição ou tamanho ajustados só no ${fmtLabel(S.format)}` : lk ? `Automática, reorganizada a partir do ${fmtLabel(baseFmt())}` : `Mesma posição do ${fmtLabel(baseFmt())}, sem reorganizar` }),
-    own ? h('button', { type:'button', class:'btn small ghost', text:lk ? 'Voltar ao automático' : `Voltar à do ${fmtLabel(baseFmt())}`, onclick:() => resetPos(ls) }) : null]);
+    h('span', { text:own ? `Mudado só no ${fmtLabel(S.format)}: ${ownWhat(ls)}` : lk ? `Automática, reorganizada a partir do ${fmtLabel(baseFmt())}` : `Mesma posição do ${fmtLabel(baseFmt())}, sem reorganizar` }),
+    own ? h('button', { type:'button', class:'btn small ghost', text:`Voltar a seguir o ${fmtLabel(baseFmt())}`, onclick:() => resetPos(ls) }) : null]);
 }
 /* ------------ painel da direita na ordem do Figma (fase 2, pedido do usuário) ------------
    Conteúdo e estilo: Posição (alinhar, X | Y, rotação) → Layout (W | H) → Layout automático + → Aparência (opacidade | cantos,
@@ -14446,8 +14508,9 @@ function styleProps(L) {
     cap ? null : richF(L, 'Texto (Enter quebra a linha)'),
     fontGroup(L, { props:true }),
     // com um trecho escolhido no palco o tamanho vale só para ele (L.runs, z)
-    rangeF(L, 'size', 'Tamanho', 16, 400, 1, px, { layout:true, presets:FONT_SIZES, ico:'nf_fs', low:8, sedit:true, get:() => seditShown(L, 'size'),
-      put:v => { if (seditPut(L, 'size', v)) return; for (const o of peersOf(L)) o.size = v; RT.layout.clear(); } }),
+    rangeF(L, 'size', 'Tamanho', 16, 400, 1, px, { layout:true, presets:FONT_SIZES, ico:'nf_fs', low:8, sedit:true, get:() => fontOwn(L) && !(seditOpen(L) && SED.range && SED.range[1] > SED.range[0]) ? fontShown(L) : seditShown(L, 'size'),
+      put:v => { if (seditPut(L, 'size', v)) return; if (fontOwn(L)) return fontPut(peersOf(L), v); for (const o of peersOf(L)) o.size = v; RT.layout.clear(); } }),
+    fontOwn(L) ? fontNote() : null,
     rangeF(L, 'lh', 'Entrelinha', .8, 1.6, .01, v => v.toFixed(2), { layout:true }),
     rangeF(L, 'ls', 'Entre letras', -.08, .6, .005, v => v.toFixed(3) + 'em', { layout:true }),
     segF(L, 'align', 'Alinhamento', ALIGN_OPTS),
@@ -14465,7 +14528,8 @@ function styleProps(L) {
     // as mesmas opções de tipografia do texto que fazem sentido numa linha só (pedido do usuário: "entre letras" no botão também)
     put(...ap([rangeF(L, 'radius', 'Arredondado', 0, 999, 1, v => v >= 999 ? 'pílula' : px(v), { ico:'nf_rad' })]),
       fixH('Tipografia'), textF(L, 'text', 'Texto do botão'), fontGroup(L),
-      rangeF(L, 'size', 'Tamanho', 16, 120, 1, px, { presets:FONT_SIZES, ico:'nf_fs', low:8 }),
+      rangeF(L, 'size', 'Tamanho', 16, 120, 1, px, fontOwn(L) ? { presets:FONT_SIZES, ico:'nf_fs', low:8, cap:600, get:() => fontShown(L), put:v => fontPut(peersOf(L), v) } : { presets:FONT_SIZES, ico:'nf_fs', low:8 }),
+      fontOwn(L) ? fontNote() : null,
       rangeF(L, 'ls', 'Entre letras', -.08, .6, .005, v => (v || 0).toFixed(3) + 'em', { get:() => L.ls || 0 }),
       togF(L, 'Letras', CASE_OPTS),
       colorF(L, 'color', 'Cor do texto'),
@@ -15100,7 +15164,7 @@ function splitAtPlayhead() {
   const picked = pickedLayers();
   let ls = splitTargets(picked);
   if (picked.length && !ls.length) { toast('Dividir vale para vídeo e som. Escolha um vídeo na timeline', 4500); return; }
-  if (!picked.length) ls = splitTargets(S.layers.filter(l => l.visible)); // nada escolhido: o que toca na agulha
+  if (!picked.length) ls = splitTargets(S.layers.filter(l => shown(l))); // nada escolhido: o que toca na agulha
   const t = Math.round(clamp(Math.round(T * fps()) / fps(), 0, S.duration) * 1000) / 1000;
   const hit = ls.filter(V => splitHit(V, t));
   if (!hit.length) { toast(ls.length ? 'Leve a agulha para dentro da barra do vídeo (não nas pontas) para dividir' : 'Não há vídeo para dividir', 4500); return; }
@@ -15121,7 +15185,7 @@ function selectAll() {
 }
 function toggleVisible() {
   const ls = pickedLayers(); if (!ls.length) return;
-  pushUndo(); const on = !ls.every(l => l.visible); ls.forEach(l => { l.visible = on; }); changed({ layers:true });
+  setVisible(ls, !ls.every(shown));
 }
 // d: 1 = uma para frente, -1 = uma para trás, 2 = na frente de tudo, -2 = logo acima do fundo
 function restack(L, d) {
@@ -15266,7 +15330,7 @@ function nextStart() {
   let st = Math.min(Math.max(...els.map(l => l.start)) + .6, S.duration - .5);
   // quem está na tela agora continua na tela: o novo entra a tempo de assentar antes de algum deles começar a sair
   // (senão a agulha ia para depois da saída deles e eles "sumiam" ao adicionar; reclamação do usuário)
-  const vis = els.filter(l => l.visible && !NOBOX(l) && phase(l, T));
+  const vis = els.filter(l => shown(l) && !NOBOX(l) && phase(l, T));
   if (vis.length) {
     const lim = Math.min(...vis.map(l => (l.end ?? S.duration) - (phase(l, l.start) || { outD:0 }).outD)) - 1;
     if (st > lim) st = Math.max(lim, ...vis.map(l => l.start), 0);
@@ -15275,7 +15339,7 @@ function nextStart() {
 }
 // altura: a padrão do tipo, descendo se já houver algo ali ao mesmo tempo (no carrossel, só conta quem está no mesmo slide)
 function freeY(y, st, si = 0) {
-  const busy = S.layers.filter(l => l.type !== 'bg' && l.visible && (S.still || slideStill(si) || (l.start <= st + .1 && (l.end ?? S.duration) > st)) && (slides() < 2 || slideAt(l.x * W()) === si));
+  const busy = S.layers.filter(l => l.type !== 'bg' && shown(l) && (S.still || slideStill(si) || (l.start <= st + .1 && (l.end ?? S.duration) > st)) && (slides() < 2 || slideAt(l.x * W()) === si));
   const free = v => !busy.some(l => Math.abs(l.y - v) < .07);
   for (let k = 0; k <= 8; k++) for (const v of [y + k * .05, y - k * .05]) if (v >= .08 && v <= .9 && free(v)) return v;
   return y;
@@ -15314,7 +15378,7 @@ function flowAppend(L, si) {
 }
 function addLayer(L, opts = {}) {
   if (!opts.noUndo) pushUndo(); // noUndo: quem chama já fez (vários de uma vez = um desfazer)
-  const vis0 = S.layers.filter(l => l.type !== 'bg' && l.visible && !NOBOX(l) && phase(l, T)); // quem está na tela agora (continua depois de adicionar)
+  const vis0 = S.layers.filter(l => l.type !== 'bg' && shown(l) && !NOBOX(l) && phase(l, T)); // quem está na tela agora (continua depois de adicionar)
   // frame selecionado: entra nele, no mesmo tempo que ele (solto num ponto do palco continua onde caiu)
   const fr = opts.x == null && L.type !== 'camera' ? insertTarget() : null, win = fr && gwin(fr);
   let si = fr ? 0 : opts.x != null ? slideOfX(opts.x) : curSlide(), spot = null;

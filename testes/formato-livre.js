@@ -60,7 +60,7 @@ const near = (a, b, e = 1e-4) => Math.abs(a - b) < e;
   await p.waitForTimeout(150);
   await drag(id1, 0, 40);
   conf(await p.evaluate(([id, x]) => { const L = S.layers.find(l => l.id === id); return Math.abs(L.x - x) < 1e-4 && L.fpos && L.fpos['1x1']; }, [id1, x1]), 'arrastar no 1:1 fica só no 1:1');
-  conf((await p.locator('#stageHint').textContent()).includes('presa'), 'pílula avisa "posição presa" depois de mexer no 1:1');
+  conf((await p.locator('#stageHint').textContent()).includes('só no'), 'pílula avisa "posição presa" depois de mexer no 1:1');
 
   // 2) arquivo no 4:5 com conteúdo: abrir o livre reorganiza (mesma largura de elemento, centro na mesma fração) e mexer no livre não muda o 4:5
   await fresh();
@@ -76,9 +76,9 @@ const near = (a, b, e = 1e-4) => Math.abs(a - b) < e;
   const after = await p.evaluate(ids => ids.map(id => { const L = S.layers.find(l => l.id === id); return [L.x, L.y]; }), ids);
   conf(after.every((q, i) => near(q[0], before[i][0]) && near(q[1], before[i][1])), 'arrastar no livre não muda o 4:5');
   conf(await p.evaluate(id => !!(S.layers.find(l => l.id === id).fpos || {}).custom, ids[0]), 'posição do livre fica só nele (fpos.custom)');
-  conf((await p.locator('#stageHint').textContent()).includes('presa'), 'livre: pílula avisa "posição presa"');
+  conf((await p.locator('#stageHint').textContent()).includes('só no'), 'livre: pílula avisa "posição presa"');
   await p.evaluate(id => { select(id); renderProps(); }, ids[0]);
-  conf(await p.locator('#props .posnote button', { hasText:'Voltar ao automático' }).count() === 1, 'painel oferece "Voltar ao automático"');
+  conf(await p.locator('#props .posnote button', { hasText:'Voltar a seguir' }).count() === 1, 'painel oferece "Voltar a seguir o principal"');
   await p.locator('#fmt button', { hasText:'4:5' }).click(); await p.waitForTimeout(150);
   conf(await p.evaluate(ids => ids.every(id => { const L = S.layers.find(l => l.id === id), q = posOf(L); return Math.abs(q.x - L.x) < 1e-4; }), ids), 'de volta ao 4:5, tudo onde estava');
 

@@ -247,7 +247,7 @@ function mphLink(A, B, k = 'morph') {
 function mphFromSec(L) {
   if (!mphOk(L) || S.still || layerStill(L) || L.locked) return null;
   const dur = S.duration;
-  const cs = S.layers.filter(o => o !== L && mphOk(o) && o.visible && !o.locked && !(slides() > 1 && slideOfL(o) !== slideOfL(L)))
+  const cs = S.layers.filter(o => o !== L && mphOk(o) && shown(o) && !o.locked && !(slides() > 1 && slideOfL(o) !== slideOfL(L)))
     .sort((p, q) => Math.abs((p.end ?? dur) - L.start) - Math.abs((q.end ?? dur) - L.start)).slice(0, 8);
   if (!cs.length) return null;
   const wrap = h('div', { class:'chips' });

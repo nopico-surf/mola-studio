@@ -797,7 +797,7 @@ async function svgLogo(L, X) {
 const SVG_DRAW = { bg:svgBg, shape:svgShape, text:svgText, cta:svgCta, image:svgImage, logo:svgLogo };
 // só = lista de camadas (a seleção); sem ela, o quadro inteiro como está na agulha
 async function buildSvg(only) {
-  const X = newSvgCtx(), all = S.layers.filter(l => l.visible && SVG_DRAW[l.type]);
+  const X = newSvgCtx(), all = S.layers.filter(l => shown(l) && SVG_DRAW[l.type]);
   const ls = only ? all.filter(l => only.includes(l)) : all.filter(l => l.type === 'bg' || phase(l, T));
   if (!ls.length) throw new Error('Nada na tela neste momento');
   ensureBounds(ls);
@@ -826,7 +826,7 @@ async function exportSvg(mode) {
   try {
     pause(); await document.fonts.ready; await seekVideos(T);
     // com algo selecionado sai a seleção; sem seleção (ou mode 'frame'), o quadro todo
-    const sel = mode === 'frame' ? null : pickedLayers().filter(l => l.visible);
+    const sel = mode === 'frame' ? null : pickedLayers().filter(l => shown(l));
     toast('Gerando o SVG…', 12000);
     const svg = await buildSvg(sel && sel.length ? sel : null);
     const one = sel && sel.length;
