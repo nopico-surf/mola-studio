@@ -9125,7 +9125,7 @@ async function runExport(fmts, vars, pk) {
   const done = []; let fail = false, failImg = false, last = null;
   try {
     for (let j = 0; j < jobs.length && !cancelExport; j++) {
-      const { f, v } = jobs[j]; S.format = f; RT.layout.clear();
+      const { f, v } = jobs[j]; S.format = f; fmtSync(); RT.layout.clear();
       const nm0 = outName(), nm = v ? nm0.replace(/-(\d+x\d+)$/, `-${fileSafe(v.name)}-$1`) : nm0;
       if (pk.img.length) {
         const imgs = await withVariant(v, () => renderStills(pk.img));
@@ -9141,7 +9141,7 @@ async function runExport(fmts, vars, pk) {
       last = { ...res, blob:parts[0][0], fname:parts[0][1], w:W(), hh:H() };
       if (many) for (const [b, fn] of parts) { await saveOut(dir, b, fn); done.push(fn); }
     }
-  } finally { S.format = fmt0; RT.layout.clear(); RT.exporting = false; needs = true; fitStage(); }
+  } finally { S.format = fmt0; fmtSync(); RT.layout.clear(); RT.exporting = false; needs = true; fitStage(); }
   $('#mClose').textContent = 'Fechar';
   const plural = k => `${k} arquivo${k > 1 ? 's' : ''}`;
   if (cancelExport) { m.hidden = true; if (done.length) toast(`${plural(done.length)} salvo${done.length > 1 ? 's' : ''} antes de cancelar`); return; }
@@ -11113,7 +11113,7 @@ function alignBar() {
    automática pode pôr o elemento em outro lugar: quem andaria ganha a posição de antes em fpos daquele formato. */
 function keepPlace(fn) {
   const bf = baseFmt(), cur = S.format, ls = S.layers.filter(l => l.type !== 'bg'), snap = new Map();
-  const each = f => { try { for (const k of Object.keys(FORMATS)) if (k !== bf) { S.format = k; RT.frameNo = (RT.frameNo || 0) + 1; f(k); } } finally { S.format = cur; RT.frameNo++; } };
+  const each = f => { try { for (const k of Object.keys(FORMATS)) if (k !== bf) { S.format = k; fmtSync(); RT.frameNo = (RT.frameNo || 0) + 1; f(k); } } finally { S.format = cur; fmtSync(); RT.frameNo++; } };
   flowBake();
   each(k => snap.set(k, new Map(ls.map(L => [L.id, placeOf(L)]))));
   fn();
@@ -11672,7 +11672,15 @@ function makeBase(k) {
   const each = f => { try { for (const j of Object.keys(FORMATS)) { S.format = j; fmtSync(); RT.frameNo = (RT.frameNo || 0) + 1; f(j); } } finally { S.format = cur; fmtSync(); RT.frameNo++; } };
   each(j => snap.set(j, new Map(ls.map(L => [L.id, placeOf(L)]))));
   const fmts = Object.keys(FORMATS), seen = new Map(fmts.map(j => [j, new Map(ls.map(L => [L.id, shownAt(L, j)]))]));
-  const flows = Object.values(S.groups || {}).filter(g => g && g.flow).map(g => [g.flow, new Map(fmts.map(j => [j, (j !== baseFmt() && g.flow.dirF && g.flow.dirF[j]) || g.flow.dir || 'v']))]);
+  // direção da fila: cada formato passa a dizer a sua no próprio "dir" (o dirF era relativo ao principal de antes)
+  fmtSync(baseFmt());
+  for (const g of Object.values(S.groups || {})) {
+    if (!g || !g.flow) continue;
+    const bf = baseFmt(), own = j => (j !== bf && g.ov && g.ov[j] && g.ov[j].flow) || g.flow;
+    const all = fmts.map(j => { const F = own(j); return [j, { ...F, dir:(j !== bf && F.dirF && F.dirF[j]) || F.dir || 'v', dirF:{} }]; });
+    for (const [j, F] of all) if (j === bf) g.flow = F;
+    for (const [j, F] of all) if (j !== bf && JSON.stringify(F) !== JSON.stringify(g.flow)) ((g.ov ||= {})[j] ||= {}).flow = F;
+  }
   ovRebase(k);
   S.base = k; S.format = k; RT.frameNo++; RT.layout.clear();
   for (const L of ls) {
@@ -11692,7 +11700,6 @@ function makeBase(k) {
       else if (L.fpos && L.fpos[j]) delete L.fpos[j].off;
     }
   }
-  for (const [F, d] of flows) { F.dir = d.get(k); F.dirF = Object.fromEntries(fmts.filter(j => j !== k && d.get(j) !== F.dir).map(j => [j, d.get(j)])); }
   each(j => { if (j !== k) holdPlace(snap.get(j), j, ls); });
   S.format = k; RT.layout.clear(); fitStage(); renderFormats(); changed({ props:true });
   toast(`${fmtLabel(k)} agora é o formato principal. Os outros ficaram como estavam; "Voltar a seguir" refaz a partir dele`, 7000, { label:'Desfazer', fn:() => undo() });

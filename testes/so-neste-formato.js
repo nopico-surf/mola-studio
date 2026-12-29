@@ -27,7 +27,7 @@ const confere = (nome, real, esperado) => {
   });
   // estado de um formato: os dois da fila lado a lado ou um embaixo do outro, px da fonte, quem está visível
   const estado = f => p.evaluate(f => {
-    const was = S.format; S.format = f; RT.frameNo++;
+    const was = S.format; S.format = f; fmtSync(); RT.frameNo++;
     const g = id => S.layers.find(l => l.id === id), A = g(__.a), C = g(__.c), s = g(__.s);
     const pa = posOf(A), pc = posOf(C);
     const o = {
@@ -35,7 +35,7 @@ const confere = (nome, real, esperado) => {
       ordem:pa.x < pc.x - .001 || pa.y < pc.y - .001,
       fonte:Math.round(s.size * placeOf(s).k), solto:shown(s),
     };
-    S.format = was; RT.frameNo++; return o;
+    S.format = was; fmtSync(); RT.frameNo++; return o;
   }, f);
   const P = { fila:'coluna', ordem:true, fonte:50, solto:true };
   confere('começo: principal', await estado('4x5'), P);
@@ -60,7 +60,7 @@ const confere = (nome, real, esperado) => {
   await campo.click(); await campo.fill('90'); await campo.press('Enter'); await p.waitForTimeout(300);
   confere('9:16 com a fonte maior', (await estado('9x16')).fonte, 90);
   confere('principal com a fonte de antes', (await estado('4x5')).fonte, 50);
-  confere('o tamanho guardado não mudou', await p.evaluate(() => S.layers.find(l => l.id === __.s).size), 50);
+  confere('o tamanho guardado não mudou', await p.evaluate(() => JSON.parse(JSON.stringify(S)).layers.find(l => l.id === __.s).size), 50);
 
   // esconder, pelo atalho
   await p.keyboard.press('Control+Shift+H'); await p.waitForTimeout(300);
@@ -82,6 +82,31 @@ const confere = (nome, real, esperado) => {
   await p.evaluate(() => { selectGroup(__.g); }); await p.waitForTimeout(300);
   await p.click('#props [aria-label="Em coluna"]'); await p.waitForTimeout(300);
   confere('9:16 volta à coluna na mesma ordem', (({ fila, ordem }) => ({ fila, ordem }))(await estado('9x16')), { fila:'coluna', ordem:true });
+
+  // qualquer alteração fica só no formato: cor, texto, contorno, espaço da fila
+  await p.click('#fmt button:has-text("9:16")'); await p.waitForTimeout(300);
+  await p.evaluate(() => { const L = S.layers.find(l => l.id === __.s); pushUndo(); L.color = '#ff0000'; L.text = 'Story'; L.stroke = true; S.groups[__.g].flow.gap = 200; changed({ layers:true, props:true }); });
+  const ver = f => p.evaluate(f => { const was = S.format; S.format = f; fmtSync(); const L = S.layers.find(l => l.id === __.s); const o = { cor:L.color, texto:L.text, borda:!!L.stroke, gap:S.groups[__.g].flow.gap }; S.format = was; fmtSync(); return o; }, f);
+  const base = await ver('4x5');
+  confere('9:16 com o que foi mudado', await ver('9x16'), { cor:'#ff0000', texto:'Story', borda:true, gap:200 });
+  confere('principal sem nada disso', [base.texto, base.cor !== '#ff0000', base.borda, base.gap !== 200], ['Solto', true, false, true]);
+  confere('1:1 igual ao principal', await ver('1x1'), base);
+  confere('salvo: principal no objeto, mudanças no ov', await p.evaluate(() => { const j = JSON.parse(JSON.stringify(S)), L = j.layers.find(l => l.id === __.s); return [L.text, Object.keys(L.ov), L.ov['9x16'].text, S.layers.find(l => l.id === __.s).text]; }), ['Solto', ['9x16'], 'Story', 'Story']);
+  await p.evaluate(() => undo()); await p.waitForTimeout(300);
+  confere('desfazer', (await ver('9x16')).texto, 'Solto');
+  await p.evaluate(() => redo()); await p.waitForTimeout(300);
+  confere('refazer', (await ver('9x16')).texto, 'Story');
+  // mudar no principal: os outros acompanham o que não foi alterado neles
+  await p.click('#fmt button:has-text("4:5")'); await p.waitForTimeout(300);
+  await p.evaluate(() => { const L = S.layers.find(l => l.id === __.s); pushUndo(); L.text = 'Novo'; L.ls = .1; changed(); });
+  confere('9:16 mantém o texto dele', (await ver('9x16')).texto, 'Story');
+  confere('9:16 recebe o que não mudou nele', await p.evaluate(() => { S.format = '9x16'; fmtSync(); const v = S.layers.find(l => l.id === __.s).ls; S.format = '4x5'; fmtSync(); return v; }), .1);
+  // apagar e adicionar só no formato
+  await p.click('#fmt button:has-text("9:16")'); await p.waitForTimeout(300);
+  await p.evaluate(() => select(__.s)); await p.keyboard.press('Delete'); await p.waitForTimeout(300);
+  confere('Delete no 9:16 some só ali', [(await estado('9x16')).solto, (await estado('4x5')).solto], [false, true]);
+  const novo = await p.evaluate(() => addLayer(mkText('body', { text:'Só story' })).id); await p.waitForTimeout(300);
+  confere('adicionado no 9:16 só aparece nele', await p.evaluate(id => ['9x16', '4x5', '1x1'].map(f => shownAt(S.layers.find(l => l.id === id), f)), novo), [true, false, false]);
 
   console.log(falhas ? falhas + ' falha(s)' : 'tudo ok'); await b.close(); process.exit(falhas ? 1 : 0);
 })();
